@@ -1,0 +1,4 @@
+project_id = "crack-liste"
+
+[functions.game-action]
+verify_jwt = true
