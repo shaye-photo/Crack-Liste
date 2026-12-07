@@ -193,7 +193,7 @@ export default function App() {
         event: "*", schema: "public", table: "player_hands", filter: `user_id=eq.${userId}`,
       }, () => { void refresh(); })
       .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    return () => { void supabase?.removeChannel(channel); };
   }, [refresh, state?.game.id, userId]);
 
   const deadline = state?.game.status === "voting"
@@ -475,7 +475,7 @@ export default function App() {
                         <div className="special-play-row">
                           {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
                           {["forced_draw", "steal", "block"].includes(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Joueur cible"><option value="">Choisir un joueur</option>{players.filter((player) => player.id !== me?.id).map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
-                          <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (["exchange", "double_discard"].includes(selectedCard) && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter, target_id: targetId })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter))) || (["forced_draw", "steal", "block"].includes(selectedCard) && !targetId)}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : ((selectedCard === "exchange" && state.hand.letters.length === 0) || selectedCard === "double_discard") ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>
+                          <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter, target_id: targetId })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter))) || (["forced_draw", "steal", "block"].includes(selectedCard) && !targetId)}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>
                         </div>
                       )}
                     </div>
