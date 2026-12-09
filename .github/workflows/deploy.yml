@@ -22,8 +22,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     env:
-      VITE_SUPABASE_URL: https://REMPLACER-MOI.supabase.co
-      VITE_SUPABASE_ANON_KEY: REMPLACER-MOI
+      VITE_SUPABASE_URL: https://wjufcpmidicstciwgewp.supabase.co
+      VITE_SUPABASE_ANON_KEY: sb_publishable_qHFDon68XO8IX_NBHJa0ZA_05mySpGH
     steps:
       - uses: actions/checkout@v4
 
