@@ -3,7 +3,7 @@ import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
   CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Layers3,
   LockKeyhole, LogOut, MessageCircleWarning, Plus, RefreshCw, RotateCcw, Send,
-  Shield, Sparkles, Swords, Trophy, Users, X,
+  Shield, SkipForward, Sparkles, Swords, Trophy, Users, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { penaltyForLetter, type SpecialCard } from "./game/rules";
@@ -477,6 +477,27 @@ export default function App() {
                   {state.hand.letters.length === 0 && (
                     <p className="small-note">Plus de lettres ! Utilise ton joker ou tes cartes spéciales restantes pour gagner.</p>
                   )}
+                  {penaltyCount > 0 && (
+                    <div className="penalty-target-picker" role="group" aria-label="Choisir les cibles des pioches">
+                      <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
+                      {penaltyTargets.map((targetId, index) => (
+                        <label key={`penalty-${index}`} className="penalty-target-field">
+                          <span>Pioche {index + 1}</span>
+                          <select
+                            value={targetId}
+                            onChange={(event) => setPenaltyTargets((current) => current.map(
+                              (target, targetIndex) => targetIndex === index ? event.target.value : target,
+                            ))}
+                            aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
+                          >
+                            <option value="">Choisir un adversaire</option>
+                            {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
+                          </select>
+                        </label>
+                      ))}
+                      <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
+                    </div>
+                  )}
                   <form className="word-form" onSubmit={(event) => {
                     event.preventDefault();
                     if (word.trim()) void act({
@@ -493,32 +514,16 @@ export default function App() {
                       <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker")) || penaltyTargets.some((targetId) => !targetId)}><Send size={17} /> Jouer</button>
                     </div>
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
-                    {penaltyCount > 0 && (
-                      <div className="penalty-target-picker">
-                        <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
-                        {penaltyTargets.map((targetId, index) => (
-                          <label key={`penalty-${index}`} className="penalty-target-field">
-                            <span>Pioche {index + 1}</span>
-                            <select
-                              value={targetId}
-                              onChange={(event) => setPenaltyTargets((current) => current.map(
-                                (target, targetIndex) => targetIndex === index ? event.target.value : target,
-                              ))}
-                              aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
-                              required
-                            >
-                              <option value="">Choisir un adversaire</option>
-                              {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
-                            </select>
-                          </label>
-                        ))}
-                        <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
-                      </div>
-                    )}
                     {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
                       <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
                     )}
                   </form>
+                  <div className="turn-pass-action">
+                    <button type="button" className="button button-pass" onClick={() => void act({ action: "pass_turn" })} disabled={busy}>
+                      <SkipForward size={16} /> Passer
+                    </button>
+                    <span>Tu pioches une lettre. La carte spéciale « Passe » reste sans pénalité.</span>
+                  </div>
                   {state.hand.specials.length > 0 && (
                     <div className="special-section">
                       <div className="action-heading"><span>TES CARTES SPÉCIALES</span><span>{state.hand.specials.length} CARTE(S)</span></div>

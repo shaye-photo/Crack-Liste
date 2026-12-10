@@ -167,11 +167,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .word-input { height: 44px; background: #fff; }
 .word-submit { min-width: 95px; }
 .form-hint { color: #8d6eb9; font-size: 9px; }
-.penalty-target-picker { margin-top: 5px; padding: 11px; display: grid; gap: 8px; border: 1px solid #f0dfd5; border-radius: 8px; background: #fff9f5; }
+.penalty-target-picker { margin: 0 0 15px; padding: 12px; display: grid; gap: 9px; border: 1px solid #f0dfd5; border-radius: 8px; background: #fff9f5; }
 .penalty-target-picker > p { margin: 0; display: flex; align-items: flex-start; gap: 6px; color: #9a5c43; font-size: 10px; line-height: 1.5; }
 .penalty-target-picker > p svg { flex: 0 0 auto; }
 .penalty-target-field { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; color: #77756e; font-size: 10px; }
-.penalty-target-field select { height: 35px; background: #fff; font-size: 11px; }
+.penalty-target-field select { width: 100%; min-height: 44px; background: #fff; font-size: 12px; }
+.turn-pass-action { margin-top: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.button-pass { min-height: 40px; border-color: #e6e3dc; color: #68665e; background: #f8f7f4; }
+.button-pass:hover:not(:disabled) { border-color: #cfcbc0; background: #f0eee8; }
+.turn-pass-action > span { color: #88867e; font-size: 9px; line-height: 1.4; }
 .extra-discard-field { display: flex; align-items: center; gap: 9px; color: #77756e; font-size: 10px; }
 .extra-discard-field select, .special-play-row select { width: auto; height: 34px; padding: 0 9px; font-size: 11px; }
 .special-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid #efede8; }
@@ -253,6 +257,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .action-panel { padding: 13px 11px; }
   .letter-hand { gap: 6px; }
   .letter-card { width: 39px; height: 47px; }
+  .penalty-target-field { grid-template-columns: 1fr; gap: 5px; }
+  .turn-pass-action { align-items: flex-start; }
+  .button-pass { min-height: 44px; }
   .word-input-row { grid-template-columns: 1fr; }
   .word-submit { min-height: 39px; }
   .lobby-heading h1 { font-size: 32px; }

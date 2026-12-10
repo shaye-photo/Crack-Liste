@@ -508,6 +508,17 @@ async function timeoutTurn(game: Game): Promise<Game> {
   return await advanceTurn(updatedGame, player.id);
 }
 
+async function passTurn(game: Game, player: Player): Promise<Game> {
+  if (game.status !== "playing" || game.current_player_id !== player.id) {
+    throw new Error("Ce n'est pas ton tour.");
+  }
+  if (game.turn_deadline && Date.now() >= Date.parse(game.turn_deadline)) {
+    return await timeoutTurn(game);
+  }
+  const updatedGame = await drawToHand(game, player);
+  return await advanceTurn(updatedGame, player.id);
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return respond({ error: "Méthode non autorisée." }, 405);
@@ -562,6 +573,9 @@ Deno.serve(async (request: Request) => {
         }
         case "timeout":
           updatedGame = await timeoutTurn(game);
+          break;
+        case "pass_turn":
+          updatedGame = await passTurn(game, player);
           break;
         default:
           throw new Error("Action inconnue.");
