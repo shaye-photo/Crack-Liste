@@ -1,6 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   LETTER_COUNTS,
+  DEFAULT_PLAYER_CAPACITY,
+  MAX_PLAYER_CAPACITY,
   canPlayWord,
   drawLetter,
   drawSpecial,
@@ -26,6 +28,7 @@ type Game = {
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
+  max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
   turn_number: number;
@@ -290,6 +293,7 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
       code,
       host_id: userId,
       turn_seconds: seconds,
+      max_players: DEFAULT_PLAYER_CAPACITY,
     }).select("*").single()) as Game;
     const player = requireOk(await admin.from("game_players").insert({
       game_id: game.id, user_id: userId, display_name: name, seat: 0,
@@ -315,7 +319,9 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     if (current.error) throw new Error(current.error.message);
     if (current.data) return await gameState(game.id, userId);
     const players = await getPlayers(game.id);
-    if (players.length >= 8) throw new Error("Cette salle est complète (8 joueurs maximum).");
+    if (players.length >= game.max_players) {
+      throw new Error(`Cette salle est complète (${game.max_players} places).`);
+    }
     const player = requireOk(await admin.from("game_players").insert({
       game_id: game.id,
       user_id: userId,
@@ -327,6 +333,15 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     }));
     return await gameState(game.id, userId);
   });
+}
+
+async function increaseCapacity(game: Game, caller: Player): Promise<Game> {
+  if (game.status !== "lobby") throw new Error("La capacité ne peut changer que dans la salle d'attente.");
+  if (game.host_id !== caller.user_id) throw new Error("Seul l'hôte peut ajouter une place.");
+  if (game.max_players >= MAX_PLAYER_CAPACITY) {
+    throw new Error(`La capacité maximale est de ${MAX_PLAYER_CAPACITY} joueurs.`);
+  }
+  return await saveGame(game.id, { max_players: game.max_players + 1 });
 }
 
 async function startGame(game: Game, caller: Player): Promise<Game> {
@@ -553,6 +568,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "play_special":
           updatedGame = await playSpecial(game, player, body);
+          break;
+        case "increase_capacity":
+          updatedGame = await increaseCapacity(game, player);
           break;
         case "vote": {
           if (game.status !== "voting" || !game.response) throw new Error("Aucune réponse à voter.");

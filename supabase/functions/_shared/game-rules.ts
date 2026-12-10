@@ -1,3 +1,6 @@
+export const DEFAULT_PLAYER_CAPACITY = 16;
+export const MAX_PLAYER_CAPACITY = 32;
+
 export const LETTER_COUNTS: Record<string, number> = {
   A: 8, B: 4, C: 6, D: 5, E: 8, F: 4, G: 4, H: 3, I: 6, J: 2, K: 2,
   L: 5, M: 5, N: 5, O: 6, P: 5, Q: 2, R: 6, S: 6, T: 6, U: 4, V: 3,

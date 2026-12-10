@@ -6,7 +6,12 @@ import {
   Shield, SkipForward, Sparkles, Swords, Trophy, Users, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import { penaltyForLetter, type SpecialCard } from "./game/rules";
+import {
+  DEFAULT_PLAYER_CAPACITY,
+  MAX_PLAYER_CAPACITY,
+  penaltyForLetter,
+  type SpecialCard,
+} from "./game/rules";
 
 type GameStatus = "lobby" | "playing" | "voting" | "finished";
 type GamePlayer = {
@@ -36,6 +41,7 @@ type Game = {
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
+  max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
   turn_number: number;
@@ -343,7 +349,7 @@ export default function App() {
             <h1>Un thème.<br />Tes lettres.<br /><span>À toi de jouer.</span></h1>
             <p>Pioche tes lettres, trouve le mot qui sauve ton tour et vide ta main avant les autres. Facile ? Pas si vite.</p>
             <div className="hero-points">
-              <span><Users size={15} /> 2 à 8 joueurs</span>
+              <span><Users size={15} /> 2 à {MAX_PLAYER_CAPACITY} joueurs</span>
               <span><Clock3 size={15} /> 30 secondes par tour</span>
             </div>
             <div className="hero-decoration" aria-hidden="true">
@@ -398,7 +404,24 @@ export default function App() {
                 <span><small>CODE DE LA PARTIE</small><strong>{game.code}</strong></span>
                 <span className="copy-chip"><Copy size={15} /> Copier</span>
               </button>
-              <div className="lobby-list-heading"><span>JOUEURS</span><span>{players.length} / 8</span></div>
+              <div className="lobby-list-heading">
+                <span>JOUEURS</span>
+                <span className="player-capacity">
+                  {players.length} / {game.max_players ?? DEFAULT_PLAYER_CAPACITY}
+                  {me?.user_id === game.host_id && game.max_players < MAX_PLAYER_CAPACITY && (
+                    <button
+                      type="button"
+                      className="capacity-increase"
+                      onClick={() => void act({ action: "increase_capacity" })}
+                      disabled={busy}
+                      aria-label="Ajouter une place dans la salle"
+                      title="Ajouter une place"
+                    >
+                      <Plus size={14} />
+                    </button>
+                  )}
+                </span>
+              </div>
               <PlayerList players={players} game={game} me={me} />
               {me?.user_id === game.host_id ? (
                 <button className="button button-primary lobby-start" onClick={() => void act({ action: "start" })} disabled={busy || players.length < 2}>
@@ -407,7 +430,7 @@ export default function App() {
               ) : (
                 <div className="waiting-host"><span className="pulse-dot" /> En attente du lancement par l’hôte…</div>
               )}
-              <div className="lobby-rules"><CircleHelp size={15} /><span>8 lettres + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
+              <div className="lobby-rules"><CircleHelp size={15} /><span>La salle commence à 16 places; l’hôte peut en ajouter jusqu’à {MAX_PLAYER_CAPACITY}. 8 lettres + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
             </div>
           ) : game.status === "finished" ? (
             <div className="winner-panel">
