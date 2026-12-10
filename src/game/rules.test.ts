@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canPlayWord,
   hasApprovalMajority,
+  isResponseAccepted,
   isSpecialCard,
   normalizeWord,
   penaltyForLetter,
@@ -32,6 +33,12 @@ describe("approval threshold", () => {
     expect(hasApprovalMajority(1, 2)).toBe(false);
     expect(hasApprovalMajority(2, 3)).toBe(true);
     expect(hasApprovalMajority(0, 0)).toBe(false);
+  });
+
+  it("accepts a response automatically when its vote deadline expires", () => {
+    expect(isResponseAccepted(0, 5, true)).toBe(true);
+    expect(isResponseAccepted(1, 2)).toBe(false);
+    expect(isResponseAccepted(2, 3)).toBe(true);
   });
 });
 

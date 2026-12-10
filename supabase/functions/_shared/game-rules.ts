@@ -185,6 +185,14 @@ export function hasApprovalMajority(approvals: number, eligibleVoters: number): 
   return eligibleVoters > 0 && approvals > eligibleVoters / 2;
 }
 
+export function isResponseAccepted(
+  approvals: number,
+  eligibleVoters: number,
+  deadlineExpired = false,
+): boolean {
+  return deadlineExpired || hasApprovalMajority(approvals, eligibleVoters);
+}
+
 export function drawLetter(deck: string[]): { letter: string; deck: string[] } {
   const availableDeck = deck.length > 0 ? deck : Object.entries(LETTER_COUNTS)
     .flatMap(([letter, count]) => Array.from({ length: count }, () => letter));

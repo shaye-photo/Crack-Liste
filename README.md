@@ -10,7 +10,7 @@ Crack Liste is a French, browser-based multiplayer word game. Create a room, inv
 - A shared theme, a configurable 20/30/45/60-second turn, and a one-letter timeout penalty.
 - A player can pass their turn early by drawing one letter; the special Pass card skips without a penalty.
 - More than 100 varied French icebreaker prompts, including humorous questions; themes rotate without repetition until the catalogue has been used.
-- Other players have five seconds to vote. The word is accepted only when strictly more than half of the other players approve it. A rejected word keeps its letter and draws a penalty card.
+- Other players have eight seconds to vote. If voting finishes early, the word needs approval from strictly more than half of the other players; if the deadline expires first, it is accepted automatically. A rejected word keeps its letter and draws a penalty card.
 - Difficult letters can make opponents draw extra cards when the answer is approved: K/Q = 1, W/Y = 2, X/Z = 3. The active player chooses who draws each card and can assign multiple cards to the same opponent.
 - Joker (including a pass that avoids a penalty), exchange, forced draw, pass, double discard, steal, reverse, and block cards.
 - Realtime room updates and row-level protection so players can only read their own hand.

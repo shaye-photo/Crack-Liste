@@ -6,7 +6,7 @@ import {
   canPlayWord,
   drawLetter,
   drawSpecial,
-  hasApprovalMajority,
+  isResponseAccepted,
   isSpecialCard,
   penaltyForLetter,
   pickTheme,
@@ -224,13 +224,13 @@ async function advanceTurn(game: Game, activePlayerId: string): Promise<Game> {
   });
 }
 
-async function finishVote(game: Game): Promise<Game> {
+async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
   if (!game.response || !game.current_player_id) throw new Error("Aucune réponse à valider.");
   const players = await getPlayers(game.id);
   const response = game.response;
   const eligibleVoters = players.length - 1;
   const approvals = Object.values(response.votes).filter(Boolean).length;
-  const accepted = hasApprovalMajority(approvals, eligibleVoters);
+  const accepted = isResponseAccepted(approvals, eligibleVoters, deadlineExpired);
   const player = players.find((entry) => entry.id === response.player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
   const penaltyTargets = response.penalty_targets ?? [];
@@ -437,7 +437,7 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       penalty_targets: penaltyTargets,
       votes: {},
     },
-    vote_deadline: new Date(Date.now() + 5_000).toISOString(),
+    vote_deadline: new Date(Date.now() + 8_000).toISOString(),
   });
 }
 
@@ -526,7 +526,7 @@ async function timeoutTurn(game: Game): Promise<Game> {
     if (!game.vote_deadline || now < Date.parse(game.vote_deadline)) {
       throw new Error("Le vote est toujours en cours.");
     }
-    return await finishVote(game);
+    return await finishVote(game, true);
   }
   if (game.status !== "playing" || !game.current_player_id) throw new Error("Aucun tour à terminer.");
   if (!game.turn_deadline || now < Date.parse(game.turn_deadline)) throw new Error("Le temps n'est pas écoulé.");
@@ -589,7 +589,7 @@ Deno.serve(async (request: Request) => {
           if (game.status !== "voting" || !game.response) throw new Error("Aucune réponse à voter.");
           if (player.id === game.response.player_id) throw new Error("Tu ne peux pas voter pour ta propre réponse.");
           if (game.vote_deadline && Date.now() >= Date.parse(game.vote_deadline)) {
-            updatedGame = await finishVote(game);
+            updatedGame = await finishVote(game, true);
             break;
           }
           if (typeof body.approve !== "boolean") throw new Error("Choisis d'approuver ou de contester.");

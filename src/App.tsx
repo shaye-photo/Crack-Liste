@@ -480,7 +480,7 @@ export default function App() {
                   ) : (
                     <div className="vote-confirmation"><Eye size={15} /> Le joueur ne vote pas sur sa réponse</div>
                   )}
-                  <p className="vote-footnote">Plus de la moitié des autres joueurs doivent approuver pour retirer la lettre.</p>
+                  <p className="vote-footnote">Si le vote se termine avant la fin du délai, plus de la moitié doit approuver. À l’expiration, la réponse est acceptée automatiquement.</p>
                 </div>
               )}
 
