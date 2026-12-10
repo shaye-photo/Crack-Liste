@@ -5,6 +5,7 @@ import {
   isSpecialCard,
   normalizeWord,
   penaltyForLetter,
+  pickTheme,
   THEMES,
 } from "./rules";
 
@@ -55,8 +56,15 @@ describe("hard-letter penalties", () => {
 });
 
 describe("theme prompts", () => {
-  it("uses varied French question prompts instead of single-word categories", () => {
-    expect(THEMES.length).toBeGreaterThan(10);
+  it("provides a large, varied set of unique French question prompts", () => {
+    expect(THEMES.length).toBeGreaterThan(100);
+    expect(new Set(THEMES).size).toBe(THEMES.length);
     expect(THEMES.every((theme) => theme.split(/\s+/).length > 2 && theme.endsWith("?"))).toBe(true);
+  });
+
+  it("does not repeat a theme until the catalogue has been used", () => {
+    expect(pickTheme(THEMES.slice(1))).toBe(THEMES[0]);
+    expect(THEMES).toContain(pickTheme(THEMES));
+    expect(pickTheme(THEMES)).not.toBe(THEMES[THEMES.length - 1]);
   });
 });

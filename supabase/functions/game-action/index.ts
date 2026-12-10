@@ -25,6 +25,7 @@ type Game = {
   host_id: string;
   status: "lobby" | "playing" | "voting" | "finished";
   current_theme: string | null;
+  theme_history: string[];
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
@@ -201,12 +202,22 @@ async function advanceTurn(game: Game, activePlayerId: string): Promise<Game> {
   const nextIndex = (currentIndex + (game.direction === 1 ? 1 : -1) + players.length) % players.length;
   const turnsInTheme = game.turns_in_theme + 1;
   const themeChanges = turnsInTheme >= players.length;
+  const usedThemes = game.theme_history ?? [];
+  let nextTheme = game.current_theme;
+  let themeHistory = usedThemes;
+  if (themeChanges) {
+    nextTheme = pickTheme(usedThemes);
+    themeHistory = usedThemes.includes(nextTheme)
+      ? [nextTheme]
+      : [...usedThemes, nextTheme];
+  }
   return await saveGame(game.id, {
     status: "playing",
     response: null,
     vote_deadline: null,
     current_player_id: players[nextIndex].id,
-    current_theme: themeChanges ? pickTheme(game.current_theme ?? undefined) : game.current_theme,
+    current_theme: nextTheme,
+    theme_history: themeHistory,
     turns_in_theme: themeChanges ? 0 : turnsInTheme,
     turn_number: game.turn_number + 1,
     turn_deadline: new Date(Date.now() + game.turn_seconds * 1000).toISOString(),
@@ -363,9 +374,11 @@ async function startGame(game: Game, caller: Player): Promise<Game> {
   }
   await saveDeck(game.id, deck);
   const starter = players[Math.floor(Math.random() * players.length)];
+  const initialTheme = pickTheme();
   return await saveGame(game.id, {
     status: "playing",
-    current_theme: pickTheme(),
+    current_theme: initialTheme,
+    theme_history: [initialTheme],
     current_player_id: starter.id,
     turn_number: 1,
     turns_in_theme: 0,

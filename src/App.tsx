@@ -451,7 +451,7 @@ export default function App() {
                 <div className="theme-sparkle"><Sparkles size={21} /></div>
                 <span>LE THÈME DU TOUR</span>
                 <h1>{game.current_theme}</h1>
-                <p>Réponds au thème avec une lettre de ta main.</p>
+                <p>Réponds avec une lettre : les réponses sérieuses ou complètement loufoques sont les bienvenues.</p>
               </div>
               <div className="turn-callout">
                 <span className={`turn-avatar ${isMyTurn ? "avatar-active" : ""}`}>{activePlayer?.display_name.slice(0, 1).toUpperCase() ?? "?"}</span>
