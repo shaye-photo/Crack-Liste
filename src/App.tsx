@@ -3,10 +3,15 @@ import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
   CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Layers3,
   LockKeyhole, LogOut, MessageCircleWarning, Plus, RefreshCw, RotateCcw, Send,
-  Shield, Sparkles, Swords, Trophy, Users, X,
+  Shield, SkipForward, Sparkles, Swords, Trophy, Users, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import { penaltyForLetter, type SpecialCard } from "./game/rules";
+import {
+  DEFAULT_PLAYER_CAPACITY,
+  MAX_PLAYER_CAPACITY,
+  penaltyForLetter,
+  type SpecialCard,
+} from "./game/rules";
 
 type GameStatus = "lobby" | "playing" | "voting" | "finished";
 type GamePlayer = {
@@ -36,6 +41,7 @@ type Game = {
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
+  max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
   turn_number: number;
@@ -343,7 +349,7 @@ export default function App() {
             <h1>Un thème.<br />Tes lettres.<br /><span>À toi de jouer.</span></h1>
             <p>Pioche tes lettres, trouve le mot qui sauve ton tour et vide ta main avant les autres. Facile ? Pas si vite.</p>
             <div className="hero-points">
-              <span><Users size={15} /> 2 à 8 joueurs</span>
+              <span><Users size={15} /> 2 à {MAX_PLAYER_CAPACITY} joueurs</span>
               <span><Clock3 size={15} /> 30 secondes par tour</span>
             </div>
             <div className="hero-decoration" aria-hidden="true">
@@ -398,7 +404,24 @@ export default function App() {
                 <span><small>CODE DE LA PARTIE</small><strong>{game.code}</strong></span>
                 <span className="copy-chip"><Copy size={15} /> Copier</span>
               </button>
-              <div className="lobby-list-heading"><span>JOUEURS</span><span>{players.length} / 8</span></div>
+              <div className="lobby-list-heading">
+                <span>JOUEURS</span>
+                <span className="player-capacity">
+                  {players.length} / {game.max_players ?? DEFAULT_PLAYER_CAPACITY}
+                  {me?.user_id === game.host_id && game.max_players < MAX_PLAYER_CAPACITY && (
+                    <button
+                      type="button"
+                      className="capacity-increase"
+                      onClick={() => void act({ action: "increase_capacity" })}
+                      disabled={busy}
+                      aria-label="Ajouter une place dans la salle"
+                      title="Ajouter une place"
+                    >
+                      <Plus size={14} />
+                    </button>
+                  )}
+                </span>
+              </div>
               <PlayerList players={players} game={game} me={me} />
               {me?.user_id === game.host_id ? (
                 <button className="button button-primary lobby-start" onClick={() => void act({ action: "start" })} disabled={busy || players.length < 2}>
@@ -407,7 +430,7 @@ export default function App() {
               ) : (
                 <div className="waiting-host"><span className="pulse-dot" /> En attente du lancement par l’hôte…</div>
               )}
-              <div className="lobby-rules"><CircleHelp size={15} /><span>8 lettres + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
+              <div className="lobby-rules"><CircleHelp size={15} /><span>La salle commence à 16 places; l’hôte peut en ajouter jusqu’à {MAX_PLAYER_CAPACITY}. 8 lettres dont au moins une à pénalité + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
             </div>
           ) : game.status === "finished" ? (
             <div className="winner-panel">
@@ -428,7 +451,7 @@ export default function App() {
                 <div className="theme-sparkle"><Sparkles size={21} /></div>
                 <span>LE THÈME DU TOUR</span>
                 <h1>{game.current_theme}</h1>
-                <p>Réponds au thème avec une lettre de ta main.</p>
+                <p>Réponds avec une lettre : les réponses sérieuses ou complètement loufoques sont les bienvenues.</p>
               </div>
               <div className="turn-callout">
                 <span className={`turn-avatar ${isMyTurn ? "avatar-active" : ""}`}>{activePlayer?.display_name.slice(0, 1).toUpperCase() ?? "?"}</span>
@@ -457,7 +480,7 @@ export default function App() {
                   ) : (
                     <div className="vote-confirmation"><Eye size={15} /> Le joueur ne vote pas sur sa réponse</div>
                   )}
-                  <p className="vote-footnote">Plus de la moitié des autres joueurs doivent approuver pour retirer la lettre.</p>
+                  <p className="vote-footnote">Si le vote se termine avant la fin du délai, plus de la moitié doit approuver. À l’expiration, la réponse est acceptée automatiquement.</p>
                 </div>
               )}
 
@@ -477,6 +500,27 @@ export default function App() {
                   {state.hand.letters.length === 0 && (
                     <p className="small-note">Plus de lettres ! Utilise ton joker ou tes cartes spéciales restantes pour gagner.</p>
                   )}
+                  {penaltyCount > 0 && (
+                    <div className="penalty-target-picker" role="group" aria-label="Choisir les cibles des pioches">
+                      <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
+                      {penaltyTargets.map((targetId, index) => (
+                        <label key={`penalty-${index}`} className="penalty-target-field">
+                          <span>Pioche {index + 1}</span>
+                          <select
+                            value={targetId}
+                            onChange={(event) => setPenaltyTargets((current) => current.map(
+                              (target, targetIndex) => targetIndex === index ? event.target.value : target,
+                            ))}
+                            aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
+                          >
+                            <option value="">Choisir un adversaire</option>
+                            {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
+                          </select>
+                        </label>
+                      ))}
+                      <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
+                    </div>
+                  )}
                   <form className="word-form" onSubmit={(event) => {
                     event.preventDefault();
                     if (word.trim()) void act({
@@ -493,32 +537,16 @@ export default function App() {
                       <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker")) || penaltyTargets.some((targetId) => !targetId)}><Send size={17} /> Jouer</button>
                     </div>
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
-                    {penaltyCount > 0 && (
-                      <div className="penalty-target-picker">
-                        <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
-                        {penaltyTargets.map((targetId, index) => (
-                          <label key={`penalty-${index}`} className="penalty-target-field">
-                            <span>Pioche {index + 1}</span>
-                            <select
-                              value={targetId}
-                              onChange={(event) => setPenaltyTargets((current) => current.map(
-                                (target, targetIndex) => targetIndex === index ? event.target.value : target,
-                              ))}
-                              aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
-                              required
-                            >
-                              <option value="">Choisir un adversaire</option>
-                              {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
-                            </select>
-                          </label>
-                        ))}
-                        <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
-                      </div>
-                    )}
                     {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
                       <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
                     )}
                   </form>
+                  <div className="turn-pass-action">
+                    <button type="button" className="button button-pass" onClick={() => void act({ action: "pass_turn" })} disabled={busy}>
+                      <SkipForward size={16} /> Passer
+                    </button>
+                    <span>Tu pioches une lettre. La carte spéciale « Passe » reste sans pénalité.</span>
+                  </div>
                   {state.hand.specials.length > 0 && (
                     <div className="special-section">
                       <div className="action-heading"><span>TES CARTES SPÉCIALES</span><span>{state.hand.specials.length} CARTE(S)</span></div>

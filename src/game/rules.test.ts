@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   canPlayWord,
+  createLetterDeck,
+  drawPenaltyLetter,
   hasApprovalMajority,
+  isResponseAccepted,
   isSpecialCard,
   normalizeWord,
   penaltyForLetter,
+  pickTheme,
   THEMES,
 } from "./rules";
 
@@ -32,6 +36,12 @@ describe("approval threshold", () => {
     expect(hasApprovalMajority(2, 3)).toBe(true);
     expect(hasApprovalMajority(0, 0)).toBe(false);
   });
+
+  it("accepts a response automatically when its vote deadline expires", () => {
+    expect(isResponseAccepted(0, 5, true)).toBe(true);
+    expect(isResponseAccepted(1, 2)).toBe(false);
+    expect(isResponseAccepted(2, 3)).toBe(true);
+  });
 });
 
 describe("special card catalog", () => {
@@ -52,11 +62,30 @@ describe("hard-letter penalties", () => {
     expect(penaltyForLetter("A")).toBe(0);
     expect(penaltyForLetter(null)).toBe(0);
   });
+
+  it("includes enough penalty letters to guarantee one in every starting hand", () => {
+    const deck = createLetterDeck(32);
+    expect(deck.filter((letter) => penaltyForLetter(letter) > 0).length).toBeGreaterThanOrEqual(32);
+    expect(createLetterDeck(2).filter((letter) => penaltyForLetter(letter) > 0).length).toBeGreaterThan(8);
+  });
+
+  it("draws a penalty letter from the starting-hand reserve", () => {
+    const { letter, deck } = drawPenaltyLetter(createLetterDeck(16), 16);
+    expect(penaltyForLetter(letter)).toBeGreaterThan(0);
+    expect(deck.length).toBe(createLetterDeck(16).length - 1);
+  });
 });
 
 describe("theme prompts", () => {
-  it("uses varied French question prompts instead of single-word categories", () => {
-    expect(THEMES.length).toBeGreaterThan(10);
+  it("provides a large, varied set of unique French question prompts", () => {
+    expect(THEMES.length).toBeGreaterThan(100);
+    expect(new Set(THEMES).size).toBe(THEMES.length);
     expect(THEMES.every((theme) => theme.split(/\s+/).length > 2 && theme.endsWith("?"))).toBe(true);
+  });
+
+  it("does not repeat a theme until the catalogue has been used", () => {
+    expect(pickTheme(THEMES.slice(1))).toBe(THEMES[0]);
+    expect(THEMES).toContain(pickTheme(THEMES));
+    expect(pickTheme(THEMES)).not.toBe(THEMES[THEMES.length - 1]);
   });
 });

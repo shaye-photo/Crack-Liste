@@ -1,10 +1,13 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  LETTER_COUNTS,
+  DEFAULT_PLAYER_CAPACITY,
+  MAX_PLAYER_CAPACITY,
   canPlayWord,
+  createLetterDeck,
   drawLetter,
+  drawPenaltyLetter,
   drawSpecial,
-  hasApprovalMajority,
+  isResponseAccepted,
   isSpecialCard,
   penaltyForLetter,
   pickTheme,
@@ -23,9 +26,11 @@ type Game = {
   host_id: string;
   status: "lobby" | "playing" | "voting" | "finished";
   current_theme: string | null;
+  theme_history: string[];
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
+  max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
   turn_number: number;
@@ -198,25 +203,35 @@ async function advanceTurn(game: Game, activePlayerId: string): Promise<Game> {
   const nextIndex = (currentIndex + (game.direction === 1 ? 1 : -1) + players.length) % players.length;
   const turnsInTheme = game.turns_in_theme + 1;
   const themeChanges = turnsInTheme >= players.length;
+  const usedThemes = game.theme_history ?? [];
+  let nextTheme = game.current_theme;
+  let themeHistory = usedThemes;
+  if (themeChanges) {
+    nextTheme = pickTheme(usedThemes);
+    themeHistory = usedThemes.includes(nextTheme)
+      ? [nextTheme]
+      : [...usedThemes, nextTheme];
+  }
   return await saveGame(game.id, {
     status: "playing",
     response: null,
     vote_deadline: null,
     current_player_id: players[nextIndex].id,
-    current_theme: themeChanges ? pickTheme(game.current_theme ?? undefined) : game.current_theme,
+    current_theme: nextTheme,
+    theme_history: themeHistory,
     turns_in_theme: themeChanges ? 0 : turnsInTheme,
     turn_number: game.turn_number + 1,
     turn_deadline: new Date(Date.now() + game.turn_seconds * 1000).toISOString(),
   });
 }
 
-async function finishVote(game: Game): Promise<Game> {
+async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
   if (!game.response || !game.current_player_id) throw new Error("Aucune réponse à valider.");
   const players = await getPlayers(game.id);
   const response = game.response;
   const eligibleVoters = players.length - 1;
   const approvals = Object.values(response.votes).filter(Boolean).length;
-  const accepted = hasApprovalMajority(approvals, eligibleVoters);
+  const accepted = isResponseAccepted(approvals, eligibleVoters, deadlineExpired);
   const player = players.find((entry) => entry.id === response.player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
   const penaltyTargets = response.penalty_targets ?? [];
@@ -290,6 +305,7 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
       code,
       host_id: userId,
       turn_seconds: seconds,
+      max_players: DEFAULT_PLAYER_CAPACITY,
     }).select("*").single()) as Game;
     const player = requireOk(await admin.from("game_players").insert({
       game_id: game.id, user_id: userId, display_name: name, seat: 0,
@@ -315,7 +331,9 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     if (current.error) throw new Error(current.error.message);
     if (current.data) return await gameState(game.id, userId);
     const players = await getPlayers(game.id);
-    if (players.length >= 8) throw new Error("Cette salle est complète (8 joueurs maximum).");
+    if (players.length >= game.max_players) {
+      throw new Error(`Cette salle est complète (${game.max_players} places).`);
+    }
     const player = requireOk(await admin.from("game_players").insert({
       game_id: game.id,
       user_id: userId,
@@ -329,16 +347,33 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
   });
 }
 
+async function increaseCapacity(game: Game, caller: Player): Promise<Game> {
+  if (game.status !== "lobby") throw new Error("La capacité ne peut changer que dans la salle d'attente.");
+  if (game.host_id !== caller.user_id) throw new Error("Seul l'hôte peut ajouter une place.");
+  if (game.max_players >= MAX_PLAYER_CAPACITY) {
+    throw new Error(`La capacité maximale est de ${MAX_PLAYER_CAPACITY} joueurs.`);
+  }
+  return await saveGame(game.id, { max_players: game.max_players + 1 });
+}
+
 async function startGame(game: Game, caller: Player): Promise<Game> {
   if (game.status !== "lobby") throw new Error("Cette partie a déjà commencé.");
   if (game.host_id !== caller.user_id) throw new Error("Seul l'hôte peut lancer la partie.");
   const players = await getPlayers(game.id);
   if (players.length < 2) throw new Error("Il faut au moins 2 joueurs pour commencer.");
-  const deck = Object.entries(LETTER_COUNTS)
-    .flatMap(([letter, count]) => Array.from({ length: count }, () => letter));
+  const deck = createLetterDeck(players.length);
+  const startingPenaltyLetters = new Map<string, string>();
+  for (const player of players) {
+    const drawn = drawPenaltyLetter(deck, players.length);
+    startingPenaltyLetters.set(player.id, drawn.letter);
+    deck.splice(0, deck.length, ...drawn.deck);
+  }
   for (const player of players) {
     const hand = await getHand(player);
-    for (let i = 0; i < 8; i += 1) {
+    const penaltyLetter = startingPenaltyLetters.get(player.id);
+    if (!penaltyLetter) throw new Error("Impossible de distribuer une lettre à pénalité.");
+    hand.letters.push(penaltyLetter);
+    for (let i = 1; i < 8; i += 1) {
       const drawn = drawLetter(deck);
       hand.letters.push(drawn.letter);
       deck.splice(0, deck.length, ...drawn.deck);
@@ -348,9 +383,11 @@ async function startGame(game: Game, caller: Player): Promise<Game> {
   }
   await saveDeck(game.id, deck);
   const starter = players[Math.floor(Math.random() * players.length)];
+  const initialTheme = pickTheme();
   return await saveGame(game.id, {
     status: "playing",
-    current_theme: pickTheme(),
+    current_theme: initialTheme,
+    theme_history: [initialTheme],
     current_player_id: starter.id,
     turn_number: 1,
     turns_in_theme: 0,
@@ -409,7 +446,7 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       penalty_targets: penaltyTargets,
       votes: {},
     },
-    vote_deadline: new Date(Date.now() + 5_000).toISOString(),
+    vote_deadline: new Date(Date.now() + 8_000).toISOString(),
   });
 }
 
@@ -498,12 +535,23 @@ async function timeoutTurn(game: Game): Promise<Game> {
     if (!game.vote_deadline || now < Date.parse(game.vote_deadline)) {
       throw new Error("Le vote est toujours en cours.");
     }
-    return await finishVote(game);
+    return await finishVote(game, true);
   }
   if (game.status !== "playing" || !game.current_player_id) throw new Error("Aucun tour à terminer.");
   if (!game.turn_deadline || now < Date.parse(game.turn_deadline)) throw new Error("Le temps n'est pas écoulé.");
   const player = (await getPlayers(game.id)).find((entry) => entry.id === game.current_player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
+  const updatedGame = await drawToHand(game, player);
+  return await advanceTurn(updatedGame, player.id);
+}
+
+async function passTurn(game: Game, player: Player): Promise<Game> {
+  if (game.status !== "playing" || game.current_player_id !== player.id) {
+    throw new Error("Ce n'est pas ton tour.");
+  }
+  if (game.turn_deadline && Date.now() >= Date.parse(game.turn_deadline)) {
+    return await timeoutTurn(game);
+  }
   const updatedGame = await drawToHand(game, player);
   return await advanceTurn(updatedGame, player.id);
 }
@@ -543,11 +591,14 @@ Deno.serve(async (request: Request) => {
         case "play_special":
           updatedGame = await playSpecial(game, player, body);
           break;
+        case "increase_capacity":
+          updatedGame = await increaseCapacity(game, player);
+          break;
         case "vote": {
           if (game.status !== "voting" || !game.response) throw new Error("Aucune réponse à voter.");
           if (player.id === game.response.player_id) throw new Error("Tu ne peux pas voter pour ta propre réponse.");
           if (game.vote_deadline && Date.now() >= Date.parse(game.vote_deadline)) {
-            updatedGame = await finishVote(game);
+            updatedGame = await finishVote(game, true);
             break;
           }
           if (typeof body.approve !== "boolean") throw new Error("Choisis d'approuver ou de contester.");
@@ -562,6 +613,9 @@ Deno.serve(async (request: Request) => {
         }
         case "timeout":
           updatedGame = await timeoutTurn(game);
+          break;
+        case "pass_turn":
+          updatedGame = await passTurn(game, player);
           break;
         default:
           throw new Error("Action inconnue.");

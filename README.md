@@ -1,15 +1,16 @@
 # Crack Liste
 
-Crack Liste is a French, browser-based multiplayer word game. Create a room, invite 1–7 friends with its code, play a shared theme using letters from your hand, and be the first to empty both your letter and special-card hands.
+Crack Liste is a French, browser-based multiplayer word game. Create a room, invite friends with its code, play a shared theme using letters from your hand, and be the first to empty both your letter and special-card hands.
 
 ## What is included
 
 - Anonymous Supabase sign-in and six-character room codes.
-- Two to eight players; the host starts a game after at least two players join.
-- Eight letter cards and one random special card per player.
+- Two to 32 players; rooms start with 16 places, and the host can add places up to the 32-player limit. The host can start after at least two players join.
+- Eight letter cards and one random special card per player; every starting hand includes at least one penalty letter.
 - A shared theme, a configurable 20/30/45/60-second turn, and a one-letter timeout penalty.
-- The shared theme is a French question prompt, such as “Quel animal sait voler ?”.
-- Other players have five seconds to vote. The word is accepted only when strictly more than half of the other players approve it. A rejected word keeps its letter and draws a penalty card.
+- A player can pass their turn early by drawing one letter; the special Pass card skips without a penalty.
+- More than 100 varied French icebreaker prompts, including humorous questions; themes rotate without repetition until the catalogue has been used.
+- Other players have eight seconds to vote. If voting finishes early, the word needs approval from strictly more than half of the other players; if the deadline expires first, it is accepted automatically. A rejected word keeps its letter and draws a penalty card.
 - Difficult letters can make opponents draw extra cards when the answer is approved: K/Q = 1, W/Y = 2, X/Z = 3. The active player chooses who draws each card and can assign multiple cards to the same opponent.
 - Joker (including a pass that avoids a penalty), exchange, forced draw, pass, double discard, steal, reverse, and block cards.
 - Realtime room updates and row-level protection so players can only read their own hand.
