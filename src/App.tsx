@@ -1,0 +1,534 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
+  CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Layers3,
+  LockKeyhole, LogOut, MessageCircleWarning, Plus, RefreshCw, RotateCcw, Send,
+  Shield, Sparkles, Swords, Trophy, Users, X,
+} from "lucide-react";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import type { SpecialCard } from "./game/rules";
+
+type GameStatus = "lobby" | "playing" | "voting" | "finished";
+type GamePlayer = {
+  id: string;
+  user_id: string;
+  display_name: string;
+  seat: number;
+  letter_count: number;
+  special_count: number;
+  special_blocked: boolean;
+};
+type GameResponse = {
+  player_id: string;
+  word: string;
+  letter: string | null;
+  joker_used: boolean;
+  extra_discard: string | null;
+  votes: Record<string, boolean>;
+};
+type Game = {
+  id: string;
+  code: string;
+  host_id: string;
+  status: GameStatus;
+  current_theme: string | null;
+  current_player_id: string | null;
+  direction: number;
+  turn_seconds: number;
+  turn_deadline: string | null;
+  vote_deadline: string | null;
+  turn_number: number;
+  response: GameResponse | null;
+  winner_id: string | null;
+};
+type Hand = { letters: string[]; specials: SpecialCard[] };
+type GameState = { game: Game; players: GamePlayer[]; player: GamePlayer; hand: Hand };
+
+const SAVED_GAME_KEY = "crack-liste-game";
+const SPECIAL_LABELS: Record<SpecialCard, string> = {
+  joker: "Joker",
+  exchange: "Échange",
+  forced_draw: "Pioche forcée",
+  pass: "Passe",
+  double_discard: "Double défausse",
+  steal: "Vol",
+  reverse: "Inversion",
+  block: "Blocage",
+};
+const SPECIAL_ICONS: Record<SpecialCard, typeof Sparkles> = {
+  joker: Sparkles,
+  exchange: ArrowLeftRight,
+  forced_draw: Plus,
+  pass: ArrowRight,
+  double_discard: Layers3,
+  steal: Swords,
+  reverse: RotateCcw,
+  block: Shield,
+};
+
+function messageFromError(error: unknown): string {
+  return error instanceof Error ? error.message : "Une erreur inattendue est survenue.";
+}
+
+function voteCounts(response: GameResponse) {
+  const votes = Object.values(response.votes);
+  return { approvals: votes.filter(Boolean).length, total: votes.length };
+}
+
+export default function App() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [state, setState] = useState<GameState | null>(null);
+  const [name, setName] = useState("");
+  const [roomCode, setRoomCode] = useState("");
+  const [turnSeconds, setTurnSeconds] = useState(30);
+  const [word, setWord] = useState("");
+  const [selectedLetter, setSelectedLetter] = useState<string | null | undefined>(undefined);
+  const [extraDiscard, setExtraDiscard] = useState("");
+  const [exchangeLetter, setExchangeLetter] = useState("");
+  const [selectedCard, setSelectedCard] = useState<SpecialCard | "">("");
+  const [targetId, setTargetId] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const timeoutSent = useRef(false);
+
+  const updateState = useCallback((data: GameState) => {
+    setState(data);
+    setErrorMessage("");
+    localStorage.setItem(SAVED_GAME_KEY, data.game.id);
+  }, []);
+
+  const invoke = useCallback(async (body: Record<string, unknown>, keepBusy = true) => {
+    if (!supabase) throw new Error("La connexion au serveur n'est pas configurée.");
+    if (keepBusy) setBusy(true);
+    setErrorMessage("");
+    try {
+      const { data, error } = await supabase.functions.invoke("game-action", { body });
+      if (error) {
+        const context = error.context;
+        if (context instanceof Response) {
+          const payload = await context.json().catch(() => null) as { error?: string } | null;
+          throw new Error(payload?.error ?? error.message);
+        }
+        throw error;
+      }
+      if (data?.error) throw new Error(data.error);
+      if (data?.game) updateState(data as GameState);
+      return data as GameState;
+    } catch (error) {
+      const message = messageFromError(error);
+      setErrorMessage(message);
+      throw error;
+    } finally {
+      if (keepBusy) setBusy(false);
+    }
+  }, [updateState]);
+
+  const refresh = useCallback(async (attempt = 0) => {
+    if (!state?.game.id) return;
+    try {
+      await invoke({ action: "get_state", game_id: state.game.id }, false);
+    } catch {
+      if (attempt < 5) window.setTimeout(() => { void refresh(attempt + 1); }, 350);
+    }
+  }, [invoke, state?.game.id]);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        let { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          const result = await supabase.auth.signInAnonymously();
+          if (result.error) throw result.error;
+          session = result.data.session;
+        }
+        if (!active) return;
+        if (!session) throw new Error("Le serveur n’a pas créé de session anonyme.");
+        setUserId(session.user.id);
+        const gameId = localStorage.getItem(SAVED_GAME_KEY);
+        if (gameId) {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            try {
+              const result = await supabase.functions.invoke("game-action", {
+                body: { action: "get_state", game_id: gameId },
+              });
+              if (result.error) throw result.error;
+              if (result.data?.game) updateState(result.data as GameState);
+              break;
+            } catch (error) {
+              if (attempt === 4) {
+                if (active) setErrorMessage(`Impossible de retrouver ta salle : ${messageFromError(error)}`);
+              } else {
+                await new Promise((resolve) => window.setTimeout(resolve, 350));
+              }
+            }
+          }
+        }
+      } catch (error) {
+        if (active) setErrorMessage(`Connexion impossible : ${messageFromError(error)}`);
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    })();
+    return () => { active = false; };
+  }, [updateState]);
+
+  useEffect(() => {
+    if (!supabase || !state?.game.id || !userId) return;
+    const channel = supabase.channel(`game-${state.game.id}-${userId}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "games", filter: `id=eq.${state.game.id}`,
+      }, () => { void refresh(); })
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "game_players", filter: `game_id=eq.${state.game.id}`,
+      }, () => { void refresh(); })
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "player_hands", filter: `user_id=eq.${userId}`,
+      }, () => { void refresh(); })
+      .subscribe();
+    return () => { void supabase?.removeChannel(channel); };
+  }, [refresh, state?.game.id, userId]);
+
+  const deadline = state?.game.status === "voting"
+    ? state.game.vote_deadline
+    : state?.game.turn_deadline;
+  useEffect(() => {
+    if (!deadline) {
+      setSecondsLeft(0);
+      timeoutSent.current = false;
+      return;
+    }
+    const updateClock = () => {
+      const remaining = Math.max(0, Math.ceil((Date.parse(deadline) - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining > 0) timeoutSent.current = false;
+      if (remaining === 0 && !timeoutSent.current && state?.game.status !== "finished") {
+        timeoutSent.current = true;
+        void invoke({ action: "timeout", game_id: state?.game.id }, false).catch(() => {
+          window.setTimeout(() => { timeoutSent.current = false; }, 700);
+        });
+      }
+    };
+    updateClock();
+    const timer = window.setInterval(updateClock, 250);
+    return () => window.clearInterval(timer);
+  }, [deadline, invoke, state?.game.id, state?.game.status]);
+
+  async function createRoom() {
+    setStatusMessage("");
+    try {
+      const result = await invoke({ action: "create_room", name, turn_seconds: turnSeconds });
+      if (result?.game) setStatusMessage("Ta salle est prête. Invite tes amis avec le code !");
+    } catch { /* The error is shown beside the form. */ }
+  }
+
+  async function joinRoom(event: FormEvent) {
+    event.preventDefault();
+    setStatusMessage("");
+    try {
+      const result = await invoke({ action: "join_room", name, code: roomCode });
+      if (result?.game) setStatusMessage("Tu as rejoint la partie !");
+    } catch { /* The error is shown beside the form. */ }
+  }
+
+  async function act(body: Record<string, unknown>) {
+    try {
+      await invoke({ ...body, game_id: state?.game.id });
+      setWord("");
+      setSelectedLetter(undefined);
+      setExtraDiscard("");
+      setExchangeLetter("");
+      setSelectedCard("");
+      setTargetId("");
+    } catch { /* The error is shown in the shared status banner. */ }
+  }
+
+  async function castVote(approve: boolean) {
+    await act({ action: "vote", approve });
+  }
+
+  async function copyCode() {
+    if (!state) return;
+    try {
+      await navigator.clipboard.writeText(state.game.code);
+      setStatusMessage("Code copié !");
+    } catch {
+      setStatusMessage(`Code de la salle : ${state.game.code}`);
+    }
+  }
+
+  function leaveRoom() {
+    localStorage.removeItem(SAVED_GAME_KEY);
+    setState(null);
+    setErrorMessage("");
+    setStatusMessage("");
+  }
+
+  const game = state?.game;
+  const me = state?.player;
+  const players = state?.players ?? [];
+  const activePlayer = players.find((player) => player.id === game?.current_player_id);
+  const isMyTurn = Boolean(me && game?.current_player_id === me.id);
+  const hasVoted = Boolean(me && game?.response && game.response.votes[me.id] !== undefined);
+  const eligibleToVote = Boolean(me && game?.response && game.response.player_id !== me.id && !hasVoted);
+  const myVote = game?.response && me ? game.response.votes[me.id] : undefined;
+  const winner = players.find((player) => player.id === game?.winner_id);
+  const extraDiscardOptions = state && selectedLetter !== undefined ? [...state.hand.letters] : [];
+  if (typeof selectedLetter === "string") {
+    const usedIndex = extraDiscardOptions.indexOf(selectedLetter);
+    if (usedIndex >= 0) extraDiscardOptions.splice(usedIndex, 1);
+  }
+
+  if (!isSupabaseConfigured) {
+    return (
+      <main className="setup-screen">
+        <div className="setup-card">
+          <div className="brand-mark"><Sparkles size={25} /></div>
+          <span className="eyebrow">BIENVENUE CHEZ CRACK LISTE</span>
+          <h1>Les mots vont fuser.</h1>
+          <p>Pour lancer une partie en ligne, connecte cette application à ton projet Supabase.</p>
+          <ol className="setup-steps">
+            <li>Copie <code>.env.example</code> vers <code>.env</code>.</li>
+            <li>Renseigne l’URL et la clé publique de ton projet.</li>
+            <li>Applique la migration Supabase puis déploie la fonction <code>game-action</code>.</li>
+          </ol>
+          <p className="small-note">Le guide complet est dans le README. Les clés secrètes ne doivent jamais être ajoutées au navigateur.</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!authReady) {
+    return <main className="loading-screen"><div className="loader" /><span>On prépare la partie…</span></main>;
+  }
+
+  if (!game || !state) {
+    return (
+      <main className="home-screen">
+        <header className="topbar">
+          <a className="brand" href="#" aria-label="Crack Liste, accueil"><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
+          <span className="topbar-note"><span className="online-dot" /> Le jeu de mots entre amis</span>
+        </header>
+        <section className="hero">
+          <div className="hero-copy">
+            <div className="eyebrow"><span className="eyebrow-line" /> LE JEU QUI FAIT CHAUFFER LES MÉNINGES</div>
+            <h1>Un thème.<br />Tes lettres.<br /><span>À toi de jouer.</span></h1>
+            <p>Pioche tes lettres, trouve le mot qui sauve ton tour et vide ta main avant les autres. Facile ? Pas si vite.</p>
+            <div className="hero-points">
+              <span><Users size={15} /> 2 à 8 joueurs</span>
+              <span><Clock3 size={15} /> 30 secondes par tour</span>
+            </div>
+            <div className="hero-decoration" aria-hidden="true">
+              <span className="floating-tile tile-c">C</span><span className="floating-tile tile-m">M</span><span className="floating-tile tile-a">A</span>
+            </div>
+          </div>
+          <div className="entry-card">
+            <div className="card-kicker"><Sparkles size={15} /> C’EST PARTI</div>
+            <label className="field-label" htmlFor="player-name">Ton prénom ou pseudo</label>
+            <input id="player-name" className="text-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Camille" maxLength={18} minLength={2} autoComplete="nickname" />
+            <div className="field-label duration-label">Durée d’un tour</div>
+            <div className="duration-options">
+              {[20, 30, 45, 60].map((seconds) => (
+                <button key={seconds} type="button" className={`duration-option ${turnSeconds === seconds ? "selected" : ""}`} onClick={() => setTurnSeconds(seconds)}>{seconds}s</button>
+              ))}
+            </div>
+            <button type="button" className="button button-primary full-button" disabled={busy || name.trim().length < 2} onClick={() => void createRoom()}>
+              <Plus size={18} /> Créer une partie
+            </button>
+            <div className="or-divider"><span /> ou rejoindre tes amis <span /></div>
+            <form className="join-form" onSubmit={(event) => void joinRoom(event)}>
+              <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={6} />
+              <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 6}><DoorOpen size={17} /> Rejoindre</button>
+            </form>
+            <p className="entry-footnote"><LockKeyhole size={13} /> Pas de compte à créer. Juste tes amis et un bon mot.</p>
+          </div>
+        </section>
+        {(errorMessage || statusMessage) && <div className={`toast ${errorMessage ? "toast-error" : ""}`}>{errorMessage || statusMessage}</div>}
+        <footer className="home-footer"><span>FAIT POUR LES JOUEURS QUI ONT DU RÉPONDANT</span><span>© CRACK LISTE</span></footer>
+      </main>
+    );
+  }
+
+  return (
+    <main className="game-screen">
+      <header className="topbar game-topbar">
+        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
+        <div className="room-pill"><span className="online-dot" /> SALLE <strong>{game.code}</strong></div>
+        <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
+      </header>
+
+      <div className="game-layout">
+        <section className="play-column">
+          {game.status === "lobby" ? (
+            <div className="lobby-panel">
+              <div className="lobby-heading">
+                <span className="eyebrow"><span className="eyebrow-line" /> SALLE D’ATTENTE</span>
+                <h1>Les joueurs arrivent<span className="brand-period">.</span></h1>
+                <p>Invite tes amis et prépare-toi à faire chauffer les neurones.</p>
+              </div>
+              <button type="button" className="invite-code" onClick={() => void copyCode()}>
+                <span><small>CODE DE LA PARTIE</small><strong>{game.code}</strong></span>
+                <span className="copy-chip"><Copy size={15} /> Copier</span>
+              </button>
+              <div className="lobby-list-heading"><span>JOUEURS</span><span>{players.length} / 8</span></div>
+              <PlayerList players={players} game={game} me={me} />
+              {me?.user_id === game.host_id ? (
+                <button className="button button-primary lobby-start" onClick={() => void act({ action: "start" })} disabled={busy || players.length < 2}>
+                  <Flame size={18} /> {players.length < 2 ? "En attente d’un autre joueur" : "Lancer la partie"}
+                </button>
+              ) : (
+                <div className="waiting-host"><span className="pulse-dot" /> En attente du lancement par l’hôte…</div>
+              )}
+              <div className="lobby-rules"><CircleHelp size={15} /><span>8 lettres + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
+            </div>
+          ) : game.status === "finished" ? (
+            <div className="winner-panel">
+              <div className="winner-cup"><Trophy size={34} /></div>
+              <span className="eyebrow">LA PARTIE EST TERMINÉE</span>
+              <h1>{winner?.display_name ?? "Un joueur"}<br /><span>remporte la partie !</span></h1>
+              <p>Une main vide, un esprit vif. Bien joué !</p>
+              <PlayerList players={players} game={game} me={me} />
+              <button className="button button-primary" onClick={leaveRoom}><RefreshCw size={17} /> Nouvelle partie</button>
+            </div>
+          ) : (
+            <div className="round-panel">
+              <div className="round-topline">
+                <span className="eyebrow"><span className="eyebrow-line" /> TOUR {game.turn_number}</span>
+                <span className={`timer-chip ${secondsLeft <= 8 ? "timer-warning" : ""}`}><Clock3 size={15} /> 00:{String(secondsLeft).padStart(2, "0")}</span>
+              </div>
+              <div className="theme-card">
+                <div className="theme-sparkle"><Sparkles size={21} /></div>
+                <span>LE THÈME DU TOUR</span>
+                <h1>{game.current_theme}</h1>
+                <p>Un mot qui colle au thème. Une lettre de ta main.</p>
+              </div>
+              <div className="turn-callout">
+                <span className={`turn-avatar ${isMyTurn ? "avatar-active" : ""}`}>{activePlayer?.display_name.slice(0, 1).toUpperCase() ?? "?"}</span>
+                <span>{isMyTurn ? <><strong>C’est ton tour !</strong> Trouve le bon mot.</> : <><strong>{activePlayer?.display_name ?? "Un joueur"}</strong> réfléchit…</>}</span>
+                <span className="turn-direction" title={game.direction === 1 ? "Sens horaire" : "Sens antihoraire"}>{game.direction === 1 ? <ArrowDownLeft size={17} /> : <ArrowUpRight size={17} />}</span>
+              </div>
+
+              {game.status === "voting" && game.response && (
+                <div className="vote-card">
+                  <div className="vote-card-header"><MessageCircleWarning size={18} /><span>À VOUS DE TRANCHER</span><span className="vote-timer">{secondsLeft}s</span></div>
+                  <p><strong>{players.find((player) => player.id === game.response?.player_id)?.display_name}</strong> propose <strong className="submitted-word">« {game.response.word} »</strong></p>
+                  <div className="vote-count">{voteCounts(game.response).approvals} approbation(s) · majorité requise pour valider</div>
+                  {eligibleToVote ? (
+                    <div className="vote-actions">
+                      <button className="button button-vote-yes" onClick={() => void castVote(true)} disabled={busy}><Check size={17} /> Valider</button>
+                      <button className="button button-vote-no" onClick={() => void castVote(false)} disabled={busy}><X size={17} /> Contester</button>
+                    </div>
+                  ) : hasVoted ? (
+                    <div className={`vote-confirmation ${myVote ? "" : "vote-rejected"}`}>{myVote ? <Check size={15} /> : <X size={15} />} Ton vote est enregistré</div>
+                  ) : (
+                    <div className="vote-confirmation"><Eye size={15} /> Le joueur ne vote pas sur sa réponse</div>
+                  )}
+                  <p className="vote-footnote">Plus de la moitié des autres joueurs doivent approuver pour retirer la lettre.</p>
+                </div>
+              )}
+
+              {game.status === "playing" && isMyTurn && (
+                <div className="action-panel">
+                  <div className="action-heading"><span>TA MAIN</span><span>{state.hand.letters.length} LETTRE(S)</span></div>
+                  <div className="letter-hand">
+                    {state.hand.letters.map((letter, index) => (
+                      <button key={`${letter}-${index}`} className={`letter-card ${selectedLetter === letter ? "letter-selected" : ""}`} onClick={() => setSelectedLetter(selectedLetter === letter ? undefined : letter)} aria-pressed={selectedLetter === letter}>{letter}</button>
+                    ))}
+                    {state.hand.specials.includes("joker") && (
+                      <button className={`letter-card joker-card ${selectedLetter === null ? "letter-selected" : ""}`} onClick={() => setSelectedLetter(selectedLetter === null ? undefined : null)} aria-pressed={selectedLetter === null} title="Jouer avec un joker"><Sparkles size={18} /><small>JOKER</small></button>
+                    )}
+                  </div>
+                  {state.hand.letters.length === 0 && (
+                    <p className="small-note">Plus de lettres ! Utilise ton joker ou tes cartes spéciales restantes pour gagner.</p>
+                  )}
+                  <form className="word-form" onSubmit={(event) => {
+                    event.preventDefault();
+                    if (word.trim()) void act({ action: "play_word", word, letter: selectedLetter || null, extra_discard: extraDiscard || null });
+                  }}>
+                    <label className="field-label" htmlFor="word-answer">Ta réponse pour <strong>{game.current_theme}</strong></label>
+                    <div className="word-input-row">
+                      <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => setWord(event.target.value)} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
+                        <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
+                    </div>
+                    {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
+                    {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
+                      <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
+                    )}
+                  </form>
+                  {state.hand.specials.length > 0 && (
+                    <div className="special-section">
+                      <div className="action-heading"><span>TES CARTES SPÉCIALES</span><span>{state.hand.specials.length} CARTE(S)</span></div>
+                      <div className="special-hand">
+                        {state.hand.specials.map((card, index) => {
+                          const Icon = SPECIAL_ICONS[card];
+                          return <button key={`${card}-${index}`} className={`special-card ${selectedCard === card ? "special-selected" : ""}`} onClick={() => setSelectedCard(selectedCard === card ? "" : card)} disabled={card === "double_discard" && state.hand.letters.length > 0} title={card === "double_discard" && state.hand.letters.length > 0 ? "Joue cette carte avec ta réponse" : SPECIAL_LABELS[card]}><Icon size={16} /><span>{SPECIAL_LABELS[card]}</span></button>;
+                        })}
+                      </div>
+                      {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
+                        <div className="special-play-row">
+                          {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
+                          {["forced_draw", "steal", "block"].includes(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Joueur cible"><option value="">Choisir un joueur</option>{players.filter((player) => player.id !== me?.id).map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
+                          <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter, target_id: targetId })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter))) || (["forced_draw", "steal", "block"].includes(selectedCard) && !targetId)}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {game.status === "playing" && !isMyTurn && (
+                <div className="spectator-card"><EyeOff size={17} /><span>Ta main est gardée secrète. Prépare ton mot, le prochain tour arrive !</span></div>
+              )}
+            </div>
+          )}
+        </section>
+
+        <aside className="sidebar">
+          <div className="sidebar-heading"><div><span className="eyebrow">LA TABLE</span><h2>Les joueurs <span>{players.length}</span></h2></div><Users size={19} /></div>
+          <PlayerList players={players} game={game} me={me} />
+          {game.status !== "lobby" && game.status !== "finished" && (
+            <div className="sidebar-note"><EyeOff size={15} /><span>Les mains restent secrètes. Tout se joue sur les mots !</span></div>
+          )}
+          <div className="sidebar-rules">
+            <span className="eyebrow">RAPPEL EXPRESS</span>
+            <p><strong>1.</strong> Le mot commence par une lettre de ta main.</p>
+            <p><strong>2.</strong> Les autres joueurs valident la réponse.</p>
+            <p><strong>3.</strong> Vide tes lettres et cartes pour gagner.</p>
+          </div>
+        </aside>
+      </div>
+      {(errorMessage || statusMessage) && <div className={`toast ${errorMessage ? "toast-error" : ""}`} role="status">{errorMessage || statusMessage}<button onClick={() => { setErrorMessage(""); setStatusMessage(""); }} aria-label="Fermer"><X size={15} /></button></div>}
+      <footer className="game-footer"><span>CRACK LISTE · LES MOTS N’ONT QU’À BIEN SE TENIR</span><span>{players.length} JOUEUR(S) EN LIGNE</span></footer>
+    </main>
+  );
+}
+
+function PlayerList({ players, game, me }: { players: GamePlayer[]; game: Game; me?: GamePlayer }) {
+  return (
+    <div className="player-list">
+      {players.map((player, index) => {
+        const isCurrent = game.current_player_id === player.id;
+        const isHost = player.user_id === game.host_id;
+        return (
+          <div key={player.id} className={`player-row ${isCurrent ? "player-current" : ""} ${player.id === me?.id ? "player-me" : ""}`}>
+            <span className={`player-avatar avatar-${index % 5}`}>{player.display_name.slice(0, 1).toUpperCase()}</span>
+            <span className="player-name">{player.display_name}{player.id === me?.id && <small>TOI</small>}</span>
+            <span className="player-meta">
+              {isHost && <Crown size={14} className="host-icon" aria-label="Hôte" />}
+              {player.special_blocked && <LockKeyhole size={13} aria-label="Cartes spéciales bloquées" />}
+              {game.status !== "lobby" && <><span className="mini-card-count">{player.letter_count}</span><span className="mini-card">L</span><span className="mini-card-count special-count">{player.special_count}</span><span className="mini-card special-mini">✦</span></>}
+              {isCurrent && <span className="active-tag">À JOUER</span>}
+            </span>
+          </div>
+        );
+      })}
+      {players.length === 0 && <div className="empty-players">En attente du premier joueur…</div>}
+    </div>
+  );
+}

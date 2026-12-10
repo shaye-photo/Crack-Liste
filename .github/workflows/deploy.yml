@@ -1,0 +1,55 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main, shaye-photo-crack-list-web-app]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    name: Deploy client to GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      VITE_SUPABASE_URL: https://wjufcpmidicstciwgewp.supabase.co
+      VITE_SUPABASE_ANON_KEY: sb_publishable_qHFDon68XO8IX_NBHJa0ZA_05mySpGH
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check Supabase configuration
+        run: |
+          if [[ "$VITE_SUPABASE_URL" == *REMPLACER-MOI* || "$VITE_SUPABASE_ANON_KEY" == *REMPLACER-MOI* ]]; then
+            echo "::warning::Remplacez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .github/workflows/deploy.yml par l'URL et la clé anon de votre projet (Supabase dashboard > Project Settings > API). D'ici là, le site affichera l'écran de configuration."
+          fi
+
+      - name: Build client
+        run: npm run build -- --base="/${GITHUB_REPOSITORY#*/}/"
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

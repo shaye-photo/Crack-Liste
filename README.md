@@ -1,0 +1,58 @@
+# Crack Liste
+
+Crack Liste is a French, browser-based multiplayer word game. Create a room, invite 1–7 friends with its code, play a shared theme using letters from your hand, and be the first to empty both your letter and special-card hands.
+
+## What is included
+
+- Anonymous Supabase sign-in and six-character room codes.
+- Two to eight players; the host starts a game after at least two players join.
+- Eight letter cards and one random special card per player.
+- A shared theme, a configurable 20/30/45/60-second turn, and a one-letter timeout penalty.
+- Other players have five seconds to vote. The word is accepted only when strictly more than half of the other players approve it. A rejected word keeps its letter and draws a penalty card.
+- Joker (including a pass that avoids a penalty), exchange, forced draw, pass, double discard, steal, reverse, and block cards.
+- Realtime room updates and row-level protection so players can only read their own hand.
+
+Words are checked for length and starting letter; whether a word belongs to the theme is decided by the players' vote. Dictionary/AI checks and community-created themes are not part of this first version.
+If a player has no letters left but still holds an Exchange or Double Discard card, they can discard it without effect so the stated win condition (no letters and no special cards) cannot strand them.
+
+## Run locally
+
+1. Install Node.js 20 or newer.
+2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from your Supabase project's API settings.
+3. Install dependencies and start the dev server:
+
+   ```sh
+   npm install
+   npm run dev
+   ```
+
+Without Supabase configuration, the app displays the setup guide instead of opening an online room.
+
+## Configure Supabase
+
+1. Create a Supabase project and enable anonymous sign-ins in **Authentication → Providers**.
+2. Apply the database migration in `supabase/migrations/20261206000100_crack_liste.sql` using the Supabase SQL editor or the Supabase CLI:
+
+   ```sh
+   supabase link --project-ref YOUR_PROJECT_REF
+   supabase db push
+   ```
+
+3. Configure the GitHub Actions secrets `SUPABASE_ACCESS_TOKEN` (a Supabase personal access token) and `SUPABASE_DB_PASSWORD` (the project's database password) in **Settings → Secrets and variables → Actions**. The project reference is configured in the deployment workflow.
+4. Run **Actions → Deploy Supabase backend → Run workflow**. This securely links the project, applies the migration, and deploys the server-authoritative game function:
+
+   ```sh
+   supabase link --project-ref YOUR_PROJECT_REF
+   supabase db push
+   supabase functions deploy game-action
+   ```
+
+   The function uses the Supabase-provided `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` server environment variables. Never put the service-role key in `.env` or browser code.
+5. Ensure Realtime is enabled for the project. The migration adds the game tables to the `supabase_realtime` publication and configures row-level security. Player hands are never included in the public player list.
+
+## Checks
+
+```sh
+npm test
+npm run build
+```
