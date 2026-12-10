@@ -1,10 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  LETTER_COUNTS,
   DEFAULT_PLAYER_CAPACITY,
   MAX_PLAYER_CAPACITY,
   canPlayWord,
+  createLetterDeck,
   drawLetter,
+  drawPenaltyLetter,
   drawSpecial,
   isResponseAccepted,
   isSpecialCard,
@@ -360,11 +361,19 @@ async function startGame(game: Game, caller: Player): Promise<Game> {
   if (game.host_id !== caller.user_id) throw new Error("Seul l'hôte peut lancer la partie.");
   const players = await getPlayers(game.id);
   if (players.length < 2) throw new Error("Il faut au moins 2 joueurs pour commencer.");
-  const deck = Object.entries(LETTER_COUNTS)
-    .flatMap(([letter, count]) => Array.from({ length: count }, () => letter));
+  const deck = createLetterDeck(players.length);
+  const startingPenaltyLetters = new Map<string, string>();
+  for (const player of players) {
+    const drawn = drawPenaltyLetter(deck, players.length);
+    startingPenaltyLetters.set(player.id, drawn.letter);
+    deck.splice(0, deck.length, ...drawn.deck);
+  }
   for (const player of players) {
     const hand = await getHand(player);
-    for (let i = 0; i < 8; i += 1) {
+    const penaltyLetter = startingPenaltyLetters.get(player.id);
+    if (!penaltyLetter) throw new Error("Impossible de distribuer une lettre à pénalité.");
+    hand.letters.push(penaltyLetter);
+    for (let i = 1; i < 8; i += 1) {
       const drawn = drawLetter(deck);
       hand.letters.push(drawn.letter);
       deck.splice(0, deck.length, ...drawn.deck);

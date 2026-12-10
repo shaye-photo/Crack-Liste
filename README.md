@@ -6,7 +6,7 @@ Crack Liste is a French, browser-based multiplayer word game. Create a room, inv
 
 - Anonymous Supabase sign-in and six-character room codes.
 - Two to 32 players; rooms start with 16 places, and the host can add places up to the 32-player limit. The host can start after at least two players join.
-- Eight letter cards and one random special card per player.
+- Eight letter cards and one random special card per player; every starting hand includes at least one penalty letter.
 - A shared theme, a configurable 20/30/45/60-second turn, and a one-letter timeout penalty.
 - A player can pass their turn early by drawing one letter; the special Pass card skips without a penalty.
 - More than 100 varied French icebreaker prompts, including humorous questions; themes rotate without repetition until the catalogue has been used.

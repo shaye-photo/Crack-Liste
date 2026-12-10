@@ -2,9 +2,9 @@ export const DEFAULT_PLAYER_CAPACITY = 16;
 export const MAX_PLAYER_CAPACITY = 32;
 
 export const LETTER_COUNTS: Record<string, number> = {
-  A: 8, B: 4, C: 6, D: 5, E: 8, F: 4, G: 4, H: 3, I: 6, J: 2, K: 2,
-  L: 5, M: 5, N: 5, O: 6, P: 5, Q: 2, R: 6, S: 6, T: 6, U: 4, V: 3,
-  W: 1, X: 1, Y: 1, Z: 1,
+  A: 8, B: 4, C: 6, D: 5, E: 8, F: 4, G: 4, H: 3, I: 6, J: 2, K: 5,
+  L: 5, M: 5, N: 5, O: 6, P: 5, Q: 5, R: 6, S: 6, T: 6, U: 4, V: 3,
+  W: 2, X: 2, Y: 2, Z: 2,
 };
 
 export const THEMES = [
@@ -197,6 +197,29 @@ export function drawLetter(deck: string[]): { letter: string; deck: string[] } {
   const availableDeck = deck.length > 0 ? deck : Object.entries(LETTER_COUNTS)
     .flatMap(([letter, count]) => Array.from({ length: count }, () => letter));
   const index = Math.floor(Math.random() * availableDeck.length);
+  const nextDeck = [...availableDeck];
+  const [letter] = nextDeck.splice(index, 1);
+  return { letter, deck: nextDeck };
+}
+
+export function createLetterDeck(playerCount: number): string[] {
+  const deck = Object.entries(LETTER_COUNTS)
+    .flatMap(([letter, count]) => Array.from({ length: count }, () => letter));
+  const penaltyLetters = deck.filter((letter) => penaltyForLetter(letter) > 0);
+  const targetPenaltyCount = Math.max(penaltyLetters.length, playerCount * 2);
+  for (let index = penaltyLetters.length; index < targetPenaltyCount; index += 1) {
+    deck.push(penaltyLetters[index % penaltyLetters.length]);
+  }
+  return deck;
+}
+
+export function drawPenaltyLetter(deck: string[], playerCount: number): { letter: string; deck: string[] } {
+  const availableDeck = deck.length > 0 ? deck : createLetterDeck(playerCount);
+  const penaltyIndices = availableDeck.flatMap((letter, index) =>
+    penaltyForLetter(letter) > 0 ? [index] : []
+  );
+  if (penaltyIndices.length === 0) throw new Error("No penalty letters are available.");
+  const index = penaltyIndices[Math.floor(Math.random() * penaltyIndices.length)];
   const nextDeck = [...availableDeck];
   const [letter] = nextDeck.splice(index, 1);
   return { letter, deck: nextDeck };

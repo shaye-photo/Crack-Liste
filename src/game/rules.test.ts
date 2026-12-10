@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   canPlayWord,
+  createLetterDeck,
+  drawPenaltyLetter,
   hasApprovalMajority,
   isResponseAccepted,
   isSpecialCard,
@@ -59,6 +61,18 @@ describe("hard-letter penalties", () => {
     expect(penaltyForLetter("Z")).toBe(3);
     expect(penaltyForLetter("A")).toBe(0);
     expect(penaltyForLetter(null)).toBe(0);
+  });
+
+  it("includes enough penalty letters to guarantee one in every starting hand", () => {
+    const deck = createLetterDeck(32);
+    expect(deck.filter((letter) => penaltyForLetter(letter) > 0).length).toBeGreaterThanOrEqual(32);
+    expect(createLetterDeck(2).filter((letter) => penaltyForLetter(letter) > 0).length).toBeGreaterThan(8);
+  });
+
+  it("draws a penalty letter from the starting-hand reserve", () => {
+    const { letter, deck } = drawPenaltyLetter(createLetterDeck(16), 16);
+    expect(penaltyForLetter(letter)).toBeGreaterThan(0);
+    expect(deck.length).toBe(createLetterDeck(16).length - 1);
   });
 });
 

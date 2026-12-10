@@ -430,7 +430,7 @@ export default function App() {
               ) : (
                 <div className="waiting-host"><span className="pulse-dot" /> En attente du lancement par l’hôte…</div>
               )}
-              <div className="lobby-rules"><CircleHelp size={15} /><span>La salle commence à 16 places; l’hôte peut en ajouter jusqu’à {MAX_PLAYER_CAPACITY}. 8 lettres + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
+              <div className="lobby-rules"><CircleHelp size={15} /><span>La salle commence à 16 places; l’hôte peut en ajouter jusqu’à {MAX_PLAYER_CAPACITY}. 8 lettres dont au moins une à pénalité + 1 carte spéciale chacun · {game.turn_seconds} secondes par tour</span></div>
             </div>
           ) : game.status === "finished" ? (
             <div className="winner-panel">
