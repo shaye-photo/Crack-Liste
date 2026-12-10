@@ -38,14 +38,17 @@ Without Supabase configuration, the app displays the setup guide instead of open
    supabase db push
    ```
 
-3. Deploy the server-authoritative game function:
+3. Configure the GitHub Actions secrets `SUPABASE_ACCESS_TOKEN` (a Supabase personal access token) and `SUPABASE_DB_PASSWORD` (the project's database password) in **Settings → Secrets and variables → Actions**. The project reference is configured in the deployment workflow.
+4. Run **Actions → Deploy Supabase backend → Run workflow**. This securely links the project, applies the migration, and deploys the server-authoritative game function:
 
    ```sh
+   supabase link --project-ref YOUR_PROJECT_REF
+   supabase db push
    supabase functions deploy game-action
    ```
 
    The function uses the Supabase-provided `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` server environment variables. Never put the service-role key in `.env` or browser code.
-4. Ensure Realtime is enabled for the project. The migration adds the game tables to the `supabase_realtime` publication and configures row-level security. Player hands are never included in the public player list.
+5. Ensure Realtime is enabled for the project. The migration adds the game tables to the `supabase_realtime` publication and configures row-level security. Player hands are never included in the public player list.
 
 ## Checks
 

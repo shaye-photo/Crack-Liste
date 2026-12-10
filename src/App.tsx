@@ -471,7 +471,7 @@ export default function App() {
                           return <button key={`${card}-${index}`} className={`special-card ${selectedCard === card ? "special-selected" : ""}`} onClick={() => setSelectedCard(selectedCard === card ? "" : card)} disabled={card === "double_discard" && state.hand.letters.length > 0} title={card === "double_discard" && state.hand.letters.length > 0 ? "Joue cette carte avec ta réponse" : SPECIAL_LABELS[card]}><Icon size={16} /><span>{SPECIAL_LABELS[card]}</span></button>;
                         })}
                       </div>
-                      {selectedCard && selectedCard !== "double_discard" && (
+                      {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
                         <div className="special-play-row">
                           {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
                           {["forced_draw", "steal", "block"].includes(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Joueur cible"><option value="">Choisir un joueur</option>{players.filter((player) => player.id !== me?.id).map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
