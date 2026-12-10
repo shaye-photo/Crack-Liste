@@ -6,6 +6,7 @@ import {
   drawSpecial,
   hasApprovalMajority,
   isSpecialCard,
+  penaltyForLetter,
   pickTheme,
   type SpecialCard,
 } from "../_shared/game-rules.ts";
@@ -58,6 +59,7 @@ type ResponseState = {
   letter: string | null;
   joker_used: boolean;
   extra_discard: string | null;
+  penalty_targets?: string[];
   votes: Record<string, boolean>;
 };
 
@@ -217,6 +219,12 @@ async function finishVote(game: Game): Promise<Game> {
   const accepted = hasApprovalMajority(approvals, eligibleVoters);
   const player = players.find((entry) => entry.id === response.player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
+  const penaltyTargets = response.penalty_targets ?? [];
+  if (accepted && penaltyTargets.some(
+    (targetId) => targetId === player.id || !players.some((entry) => entry.id === targetId),
+  )) {
+    throw new Error("Une cible de pénalité n’est plus disponible.");
+  }
 
   if (accepted) {
     const hand = await getHand(player);
@@ -238,6 +246,15 @@ async function finishVote(game: Game): Promise<Game> {
       hand.specials.splice(cardIndex, 1);
     }
     await saveHand(hand);
+    const penaltiesByPlayer = new Map<string, number>();
+    for (const targetId of penaltyTargets) {
+      penaltiesByPlayer.set(targetId, (penaltiesByPlayer.get(targetId) ?? 0) + 1);
+    }
+    for (const [targetId, count] of penaltiesByPlayer) {
+      const target = players.find((entry) => entry.id === targetId);
+      if (!target) throw new Error("Un joueur ciblé n’est plus dans la partie.");
+      await drawToHand(game, target, count);
+    }
   } else {
     await drawToHand(game, player);
   }
@@ -354,6 +371,21 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
   const letter = typeof body.letter === "string" ? body.letter.toUpperCase() : null;
   const jokerUsed = letter === null;
   const extraDiscard = typeof body.extra_discard === "string" ? body.extra_discard.toUpperCase() : null;
+  const penaltyCount = penaltyForLetter(letter);
+  const rawPenaltyTargets = body.penalty_targets ?? [];
+  if (!Array.isArray(rawPenaltyTargets) || rawPenaltyTargets.some((targetId) => typeof targetId !== "string")) {
+    throw new Error("Choisis un joueur pour chaque pénalité.");
+  }
+  const penaltyTargets = rawPenaltyTargets as string[];
+  if (penaltyTargets.length !== penaltyCount) {
+    throw new Error(`Cette lettre inflige ${penaltyCount} pioche(s) aux adversaires.`);
+  }
+  if (penaltyCount > 0) {
+    const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
+    if (penaltyTargets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
+      throw new Error("Choisis uniquement des adversaires de cette partie.");
+    }
+  }
   if (!canPlayWord(word, letter, hand.specials.includes("joker"))) {
     throw new Error("Le mot doit faire au moins 2 lettres et commencer par une lettre de ta main, ou utiliser un joker.");
   }
@@ -369,7 +401,13 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
   return await saveGame(game.id, {
     status: "voting",
     response: {
-      player_id: player.id, word, letter, joker_used: jokerUsed, extra_discard: extraDiscard, votes: {},
+      player_id: player.id,
+      word,
+      letter,
+      joker_used: jokerUsed,
+      extra_discard: extraDiscard,
+      penalty_targets: penaltyTargets,
+      votes: {},
     },
     vote_deadline: new Date(Date.now() + 5_000).toISOString(),
   });

@@ -5,9 +5,32 @@ export const LETTER_COUNTS: Record<string, number> = {
 };
 
 export const THEMES = [
-  "Animaux", "Métiers", "Pays", "Villes", "Prénoms", "Marques", "Sports",
-  "Films", "Instruments", "Fruits", "Légumes", "Chansons", "Couleurs",
-  "Objets", "Plantes", "Outils", "Personnages historiques",
+  "Quel animal vit dans l’eau ?",
+  "Quel animal peut-on voir dans une ferme ?",
+  "Quel animal sait voler ?",
+  "Quel métier peut-on exercer dehors ?",
+  "Quel métier aide les autres ?",
+  "Quel pays peut-on visiter en Europe ?",
+  "Quelle ville française aimerais-tu visiter ?",
+  "Quel prénom peux-tu donner à un personnage ?",
+  "Quelle marque trouve-t-on dans un supermarché ?",
+  "Quel sport se joue avec un ballon ?",
+  "Quel film peut-on regarder en famille ?",
+  "Quel instrument a des cordes ?",
+  "Quel fruit peut-on manger au goûter ?",
+  "Quel légume peut-on mettre dans une soupe ?",
+  "Quelle chanson connais-tu par cœur ?",
+  "Quelle couleur peut-on voir dans un arc-en-ciel ?",
+  "Quel objet trouve-t-on dans une cuisine ?",
+  "Quelle plante peut pousser dans un jardin ?",
+  "Quel outil sert à bricoler ?",
+  "Quel moyen de transport peut-on prendre en voyage ?",
+  "Quel vêtement met-on quand il fait froid ?",
+  "Que peut-on manger au petit-déjeuner ?",
+  "Quel personnage historique as-tu étudié à l’école ?",
+  "Qu’emportes-tu pour une journée à la plage ?",
+  "Quel objet peux-tu trouver dans un sac d’école ?",
+  "Quel animal est actif pendant la nuit ?",
 ];
 
 export const SPECIAL_CARDS = [
@@ -16,6 +39,19 @@ export const SPECIAL_CARDS = [
 ] as const;
 
 export type SpecialCard = (typeof SPECIAL_CARDS)[number];
+
+export function penaltyForLetter(letter: string | null): number {
+  if (!letter) return 0;
+  const penalties: Record<string, number> = {
+    K: 1,
+    Q: 1,
+    W: 2,
+    Y: 2,
+    X: 3,
+    Z: 3,
+  };
+  return penalties[letter.toLocaleUpperCase("fr")] ?? 0;
+}
 
 export function normalizeWord(word: string): string {
   return word.trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleUpperCase("fr");
