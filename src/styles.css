@@ -143,7 +143,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .theme-card::after { position: absolute; right: -25px; bottom: -115px; width: 260px; height: 210px; border: 1px solid rgba(255,255,255,.12); border-radius: 50%; content: ""; box-shadow: 0 0 0 27px rgba(255,255,255,.035), 0 0 0 54px rgba(255,255,255,.03); }
 .theme-sparkle { position: absolute; top: 25px; right: 27px; color: #c6e2bb; }
 .theme-card > span { color: #c4ddc6; font-size: 9px; font-weight: 800; letter-spacing: .16em; }
-.theme-card h1 { position: relative; z-index: 1; margin: 9px 0 3px; font-family: "Space Grotesk", sans-serif; font-size: clamp(29px, 4vw, 40px); letter-spacing: -1.7px; }
+.theme-card h1 { position: relative; z-index: 1; max-width: 94%; margin: 10px 0 9px; font-family: "Space Grotesk", sans-serif; font-size: clamp(23px, 3vw, 32px); line-height: 1.15; letter-spacing: -.8px; }
 .theme-card p { position: relative; z-index: 1; margin: 0; color: #d7e8d6; font-size: 11px; }
 .turn-callout { min-height: 61px; margin: 16px 0 20px; padding: 10px 13px; display: flex; align-items: center; gap: 10px; border: 1px solid #ebe9e2; border-radius: 9px; color: #6e6c65; background: #fbfaf8; font-size: 11px; }
 .turn-callout strong { color: #393832; }
@@ -156,6 +156,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .letter-card { position: relative; width: 43px; height: 51px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid #e8e3d8; border-radius: 8px; color: #3c4b62; background: #fffdf8; box-shadow: 0 2px 4px rgba(55, 45, 28, .04); font-family: "Space Grotesk", sans-serif; font-size: 21px; font-weight: 700; transition: transform .12s, border .12s, background .12s; }
 .letter-card:hover { transform: translateY(-2px); border-color: #9ab59d; }
 .letter-card.letter-selected { border: 2px solid #39784e; color: #2e6a43; background: #edf6ef; box-shadow: 0 0 0 3px #e3efe4; }
+.letter-penalty-badge { position: absolute; top: -6px; right: -6px; width: 17px; height: 17px; display: grid; place-items: center; border: 1px solid #fff; border-radius: 50%; color: #fff; background: #d66b4b; font: 800 8px "DM Sans", sans-serif; }
 .joker-card { color: #805bc0; border-color: #dfd4f1; background: #faf6ff; }
 .joker-card small { margin-top: 1px; font: 800 6px "DM Sans", sans-serif; letter-spacing: .08em; }
 .joker-card svg { margin-bottom: -2px; }
@@ -166,6 +167,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .word-input { height: 44px; background: #fff; }
 .word-submit { min-width: 95px; }
 .form-hint { color: #8d6eb9; font-size: 9px; }
+.penalty-target-picker { margin-top: 5px; padding: 11px; display: grid; gap: 8px; border: 1px solid #f0dfd5; border-radius: 8px; background: #fff9f5; }
+.penalty-target-picker > p { margin: 0; display: flex; align-items: flex-start; gap: 6px; color: #9a5c43; font-size: 10px; line-height: 1.5; }
+.penalty-target-picker > p svg { flex: 0 0 auto; }
+.penalty-target-field { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; color: #77756e; font-size: 10px; }
+.penalty-target-field select { height: 35px; background: #fff; font-size: 11px; }
 .extra-discard-field { display: flex; align-items: center; gap: 9px; color: #77756e; font-size: 10px; }
 .extra-discard-field select, .special-play-row select { width: auto; height: 34px; padding: 0 9px; font-size: 11px; }
 .special-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid #efede8; }
@@ -188,6 +194,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .vote-card > p strong { color: #44404a; }
 .submitted-word { color: #533c76 !important; }
 .vote-count { color: #918a94; font-size: 9px; }
+.vote-penalty { margin-top: 11px; padding: 9px; display: flex; align-items: flex-start; gap: 7px; border: 1px solid #efdacc; border-radius: 7px; color: #9b5b40; background: #fff8f2; font-size: 10px; line-height: 1.45; }
+.vote-penalty svg { flex: 0 0 auto; }
 .vote-actions { display: flex; gap: 8px; margin-top: 14px; }
 .button-vote-yes, .button-vote-no { min-height: 36px; flex: 1; font-size: 10px; }
 .button-vote-yes { color: #376748; border-color: #c9decf; background: #f0f7f0; }
@@ -241,7 +249,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .game-layout { width: 92vw; }
   .round-panel, .lobby-panel { padding: 19px 15px; }
   .theme-card { padding: 25px 20px; }
-  .theme-card h1 { font-size: 32px; }
+  .theme-card h1 { font-size: clamp(22px, 7vw, 28px); }
   .action-panel { padding: 13px 11px; }
   .letter-hand { gap: 6px; }
   .letter-card { width: 39px; height: 47px; }

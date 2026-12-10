@@ -6,7 +6,7 @@ import {
   Shield, Sparkles, Swords, Trophy, Users, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import type { SpecialCard } from "./game/rules";
+import { penaltyForLetter, type SpecialCard } from "./game/rules";
 
 type GameStatus = "lobby" | "playing" | "voting" | "finished";
 type GamePlayer = {
@@ -24,6 +24,7 @@ type GameResponse = {
   letter: string | null;
   joker_used: boolean;
   extra_discard: string | null;
+  penalty_targets?: string[];
   votes: Record<string, boolean>;
 };
 type Game = {
@@ -75,6 +76,17 @@ function voteCounts(response: GameResponse) {
   return { approvals: votes.filter(Boolean).length, total: votes.length };
 }
 
+function formatPenaltyTargets(targetIds: string[], players: GamePlayer[]): string {
+  const counts = new Map<string, number>();
+  for (const targetId of targetIds) {
+    counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+  }
+  return [...counts].map(([targetId, count]) => {
+    const player = players.find((entry) => entry.id === targetId);
+    return `${player?.display_name ?? "Joueur"} (${count})`;
+  }).join(", ");
+}
+
 export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -84,6 +96,7 @@ export default function App() {
   const [turnSeconds, setTurnSeconds] = useState(30);
   const [word, setWord] = useState("");
   const [selectedLetter, setSelectedLetter] = useState<string | null | undefined>(undefined);
+  const [penaltyTargets, setPenaltyTargets] = useState<string[]>([]);
   const [extraDiscard, setExtraDiscard] = useState("");
   const [exchangeLetter, setExchangeLetter] = useState("");
   const [selectedCard, setSelectedCard] = useState<SpecialCard | "">("");
@@ -243,6 +256,7 @@ export default function App() {
       await invoke({ ...body, game_id: state?.game.id });
       setWord("");
       setSelectedLetter(undefined);
+      setPenaltyTargets([]);
       setExtraDiscard("");
       setExchangeLetter("");
       setSelectedCard("");
@@ -280,10 +294,17 @@ export default function App() {
   const eligibleToVote = Boolean(me && game?.response && game.response.player_id !== me.id && !hasVoted);
   const myVote = game?.response && me ? game.response.votes[me.id] : undefined;
   const winner = players.find((player) => player.id === game?.winner_id);
+  const penaltyCount = typeof selectedLetter === "string" ? penaltyForLetter(selectedLetter) : 0;
+  const opponentPlayers = players.filter((player) => player.id !== me?.id);
   const extraDiscardOptions = state && selectedLetter !== undefined ? [...state.hand.letters] : [];
   if (typeof selectedLetter === "string") {
     const usedIndex = extraDiscardOptions.indexOf(selectedLetter);
     if (usedIndex >= 0) extraDiscardOptions.splice(usedIndex, 1);
+  }
+
+  function chooseLetter(letter: string | null | undefined) {
+    setSelectedLetter(letter);
+    setPenaltyTargets(Array.from({ length: typeof letter === "string" ? penaltyForLetter(letter) : 0 }, () => ""));
   }
 
   if (!isSupabaseConfigured) {
@@ -407,7 +428,7 @@ export default function App() {
                 <div className="theme-sparkle"><Sparkles size={21} /></div>
                 <span>LE THÈME DU TOUR</span>
                 <h1>{game.current_theme}</h1>
-                <p>Un mot qui colle au thème. Une lettre de ta main.</p>
+                <p>Réponds au thème avec une lettre de ta main.</p>
               </div>
               <div className="turn-callout">
                 <span className={`turn-avatar ${isMyTurn ? "avatar-active" : ""}`}>{activePlayer?.display_name.slice(0, 1).toUpperCase() ?? "?"}</span>
@@ -420,6 +441,12 @@ export default function App() {
                   <div className="vote-card-header"><MessageCircleWarning size={18} /><span>À VOUS DE TRANCHER</span><span className="vote-timer">{secondsLeft}s</span></div>
                   <p><strong>{players.find((player) => player.id === game.response?.player_id)?.display_name}</strong> propose <strong className="submitted-word">« {game.response.word} »</strong></p>
                   <div className="vote-count">{voteCounts(game.response).approvals} approbation(s) · majorité requise pour valider</div>
+                  {game.response.penalty_targets?.length ? (
+                    <div className="vote-penalty">
+                      <Shield size={15} />
+                      <span>Si le mot est approuvé, piochent : {formatPenaltyTargets(game.response.penalty_targets, players)}.</span>
+                    </div>
+                  ) : null}
                   {eligibleToVote ? (
                     <div className="vote-actions">
                       <button className="button button-vote-yes" onClick={() => void castVote(true)} disabled={busy}><Check size={17} /> Valider</button>
@@ -439,10 +466,12 @@ export default function App() {
                   <div className="action-heading"><span>TA MAIN</span><span>{state.hand.letters.length} LETTRE(S)</span></div>
                   <div className="letter-hand">
                     {state.hand.letters.map((letter, index) => (
-                      <button key={`${letter}-${index}`} className={`letter-card ${selectedLetter === letter ? "letter-selected" : ""}`} onClick={() => setSelectedLetter(selectedLetter === letter ? undefined : letter)} aria-pressed={selectedLetter === letter}>{letter}</button>
+                      <button key={`${letter}-${index}`} className={`letter-card ${selectedLetter === letter ? "letter-selected" : ""}`} onClick={() => chooseLetter(selectedLetter === letter ? undefined : letter)} aria-pressed={selectedLetter === letter}>
+                        {letter}{penaltyForLetter(letter) > 0 && <small className="letter-penalty-badge">+{penaltyForLetter(letter)}</small>}
+                      </button>
                     ))}
                     {state.hand.specials.includes("joker") && (
-                      <button className={`letter-card joker-card ${selectedLetter === null ? "letter-selected" : ""}`} onClick={() => setSelectedLetter(selectedLetter === null ? undefined : null)} aria-pressed={selectedLetter === null} title="Jouer avec un joker"><Sparkles size={18} /><small>JOKER</small></button>
+                      <button className={`letter-card joker-card ${selectedLetter === null ? "letter-selected" : ""}`} onClick={() => chooseLetter(selectedLetter === null ? undefined : null)} aria-pressed={selectedLetter === null} title="Jouer avec un joker"><Sparkles size={18} /><small>JOKER</small></button>
                     )}
                   </div>
                   {state.hand.letters.length === 0 && (
@@ -450,14 +479,42 @@ export default function App() {
                   )}
                   <form className="word-form" onSubmit={(event) => {
                     event.preventDefault();
-                    if (word.trim()) void act({ action: "play_word", word, letter: selectedLetter || null, extra_discard: extraDiscard || null });
+                    if (word.trim()) void act({
+                      action: "play_word",
+                      word,
+                      letter: selectedLetter ?? null,
+                      extra_discard: extraDiscard || null,
+                      penalty_targets: penaltyTargets,
+                    });
                   }}>
-                    <label className="field-label" htmlFor="word-answer">Ta réponse pour <strong>{game.current_theme}</strong></label>
+                    <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
                     <div className="word-input-row">
                       <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => setWord(event.target.value)} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
-                        <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
+                      <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker")) || penaltyTargets.some((targetId) => !targetId)}><Send size={17} /> Jouer</button>
                     </div>
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
+                    {penaltyCount > 0 && (
+                      <div className="penalty-target-picker">
+                        <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
+                        {penaltyTargets.map((targetId, index) => (
+                          <label key={`penalty-${index}`} className="penalty-target-field">
+                            <span>Pioche {index + 1}</span>
+                            <select
+                              value={targetId}
+                              onChange={(event) => setPenaltyTargets((current) => current.map(
+                                (target, targetIndex) => targetIndex === index ? event.target.value : target,
+                              ))}
+                              aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
+                              required
+                            >
+                              <option value="">Choisir un adversaire</option>
+                              {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
+                            </select>
+                          </label>
+                        ))}
+                        <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
+                      </div>
+                    )}
                     {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
                       <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
                     )}
