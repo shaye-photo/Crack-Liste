@@ -25,7 +25,8 @@ type GameResponse = {
   joker_used: boolean;
   extra_discard: string | null;
   penalty_targets?: string[];
-  votes: Record<string, boolean>;
+  votes_summary?: { approvals: number; total: number };
+  my_vote?: boolean;
 };
 type Game = {
   id: string;
@@ -72,8 +73,8 @@ function messageFromError(error: unknown): string {
 }
 
 function voteCounts(response: GameResponse) {
-  const votes = Object.values(response.votes);
-  return { approvals: votes.filter(Boolean).length, total: votes.length };
+  const summary = response.votes_summary ?? { approvals: 0, total: 0 };
+  return { approvals: summary.approvals, total: summary.total };
 }
 
 function formatPenaltyTargets(targetIds: string[], players: GamePlayer[]): string {
@@ -290,9 +291,9 @@ export default function App() {
   const players = state?.players ?? [];
   const activePlayer = players.find((player) => player.id === game?.current_player_id);
   const isMyTurn = Boolean(me && game?.current_player_id === me.id);
-  const hasVoted = Boolean(me && game?.response && game.response.votes[me.id] !== undefined);
+  const hasVoted = Boolean(me && game?.response && game.response.my_vote !== undefined);
   const eligibleToVote = Boolean(me && game?.response && game.response.player_id !== me.id && !hasVoted);
-  const myVote = game?.response && me ? game.response.votes[me.id] : undefined;
+  const myVote = game?.response && me ? game.response.my_vote : undefined;
   const winner = players.find((player) => player.id === game?.winner_id);
   const penaltyCount = typeof selectedLetter === "string" ? penaltyForLetter(selectedLetter) : 0;
   const opponentPlayers = players.filter((player) => player.id !== me?.id);
@@ -365,8 +366,8 @@ export default function App() {
             </button>
             <div className="or-divider"><span /> ou rejoindre tes amis <span /></div>
             <form className="join-form" onSubmit={(event) => void joinRoom(event)}>
-              <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={6} />
-              <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 6}><DoorOpen size={17} /> Rejoindre</button>
+              <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={7} />
+              <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 7}><DoorOpen size={17} /> Rejoindre</button>
             </form>
             <p className="entry-footnote"><LockKeyhole size={13} /> Pas de compte à créer. Juste tes amis et un bon mot.</p>
           </div>
