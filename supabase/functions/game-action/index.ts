@@ -70,6 +70,37 @@ type ResponseState = {
 
 class GameLockBusyError extends Error {}
 
+const RATE_LIMITS: Array<{ action: string; max: number; windowMs: number; message: string }> = [
+  { action: "create_room", max: 5, windowMs: 10 * 60_000, message: "Trop de salles créées. Réessaie plus tard." },
+  { action: "join_room", max: 20, windowMs: 60_000, message: "Trop de tentatives de connexion. Réessaie dans un instant." },
+  { action: "vote", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
+  { action: "play_word", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
+  { action: "play_special", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
+];
+const recentAttempts = new Map<string, number[]>();
+
+function isRateLimited(action: string, userId: string): string | null {
+  const rule = RATE_LIMITS.find((entry) => entry.action === action);
+  if (!rule) return null;
+  const now = Date.now();
+  const key = `${action}:${userId}`;
+  const timestamps = (recentAttempts.get(key) ?? []).filter((time) => now - time < rule.windowMs);
+  if (timestamps.length >= rule.max) return rule.message;
+  timestamps.push(now);
+  recentAttempts.set(key, timestamps);
+  return null;
+}
+
+const MAX_ACTIVE_LOBBIES_PER_HOST = 3;
+const MAX_ROOMS_PER_HOST_PER_HOUR = 10;
+const INTERNAL_ERROR_PATTERN = /duplicate key|violates|relation |column |permission|row-level|service_role|schema|JWT|pg_|invalid input|unexpected/i;
+
+function messageForClient(error: unknown): string {
+  if (!(error instanceof Error)) return "Une erreur inattendue est survenue.";
+  if (INTERNAL_ERROR_PATTERN.test(error.message)) return "Une erreur inattendue est survenue. Réessaie.";
+  return error.message;
+}
+
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 if (!supabaseUrl || !serviceRoleKey) {
@@ -300,6 +331,21 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     const name = cleanName(body.name);
     const seconds = Number(body.turn_seconds ?? 30);
     if (![20, 30, 45, 60].includes(seconds)) throw new Error("Durée de tour invalide.");
+    const activeLobbies = await admin.from("games")
+      .select("id", { count: "exact", head: true })
+      .eq("host_id", userId).eq("status", "lobby");
+    if (activeLobbies.error) throw new Error(activeLobbies.error.message);
+    if ((activeLobbies.count ?? 0) >= MAX_ACTIVE_LOBBIES_PER_HOST) {
+      throw new Error(`Vous avez déjà ${MAX_ACTIVE_LOBBIES_PER_HOST} salles en attente.`);
+    }
+    const recentRooms = await admin.from("games")
+      .select("id", { count: "exact", head: true })
+      .eq("host_id", userId)
+      .gte("created_at", new Date(Date.now() - 3_600_000).toISOString());
+    if (recentRooms.error) throw new Error(recentRooms.error.message);
+    if ((recentRooms.count ?? 0) >= MAX_ROOMS_PER_HOST_PER_HOUR) {
+      throw new Error("Trop de salles créées cette heure. Réessaie plus tard.");
+    }
     const code = crypto.randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase();
     const game = requireOk(await admin.from("games").insert({
       code,
@@ -568,6 +614,10 @@ Deno.serve(async (request: Request) => {
     const userId = auth.data.user.id;
     const body = await request.json() as Record<string, unknown>;
     const action = typeof body.action === "string" ? body.action : "";
+    if (action !== "get_state") {
+      const limitMessage = isRateLimited(action, userId);
+      if (limitMessage) return respond({ error: limitMessage }, 429);
+    }
 
     if (action === "create_room" || action === "join_room") {
       return respond(await createOrJoin(action, body, userId));
@@ -623,7 +673,7 @@ Deno.serve(async (request: Request) => {
       return await gameState(updatedGame.id, userId);
     }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Une erreur inattendue est survenue.";
+    const message = messageForClient(error);
     return respond({ error: message }, error instanceof GameLockBusyError ? 409 : 400);
   }
 });
