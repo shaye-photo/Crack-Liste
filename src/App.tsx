@@ -378,7 +378,7 @@ export default function App() {
           </div>
         </section>
         {(errorMessage || statusMessage) && <div className={`toast ${errorMessage ? "toast-error" : ""}`}>{errorMessage || statusMessage}</div>}
-        <footer className="home-footer"><span>FAIT POUR LES JOUEURS QUI ONT DU RÉPONDANT</span><span>© CRACK LISTE</span></footer>
+        <footer className="home-footer"><span>FAIT POUR LES JOUEURS QUI ONT DU RÉPONDANT</span><span className="app-version" title={`Compilé le ${__BUILD_INFO__.date} — commit ${__BUILD_INFO__.sha}`}>version {__BUILD_INFO__.sha}</span><span>© CRACK LISTE</span></footer>
       </main>
     );
   }
