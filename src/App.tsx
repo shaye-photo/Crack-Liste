@@ -3,9 +3,11 @@ import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
   CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Layers3,
   LockKeyhole, LogOut, MessageCircleWarning, Plus, RefreshCw, RotateCcw, Send,
-  Shield, SkipForward, Sparkles, Swords, Trophy, Users, X,
+  Shield, SkipForward, Sparkles, Swords, Trophy, Users, Video, VideoOff, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { useTurnMedia } from "./media/useTurnMedia";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   DEFAULT_PLAYER_CAPACITY,
   MAX_PLAYER_CAPACITY,
@@ -215,6 +217,27 @@ export default function App() {
     return () => { void supabase?.removeChannel(channel); };
   }, [refresh, state?.game.id, userId]);
 
+  const [mediaChannel, setMediaChannel] = useState<RealtimeChannel | null>(null);
+  useEffect(() => {
+    if (!supabase || !state?.game.id) return;
+    const media = supabase.channel(`game-media-${state.game.id}`);
+    media.subscribe();
+    setMediaChannel(media);
+    return () => { void supabase?.removeChannel(media); setMediaChannel(null); };
+  }, [state?.game.id]);
+
+  const [mediaOn, setMediaOn] = useState(false);
+  const media = useTurnMedia({
+    channel: mediaChannel,
+    myPlayerId: state?.player?.id ?? null,
+    isPresenter: mediaOn && Boolean(state?.player && state.game?.current_player_id === state.player.id),
+    enabled: mediaOn && Boolean(state?.game.id),
+  });
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => { if (localVideoRef.current) localVideoRef.current.srcObject = media.localStream; }, [media.localStream]);
+  useEffect(() => { if (remoteVideoRef.current) remoteVideoRef.current.srcObject = media.remoteStream; }, [media.remoteStream]);
+
   const deadline = state?.game.status === "voting"
     ? state.game.vote_deadline
     : state?.game.turn_deadline;
@@ -388,11 +411,30 @@ export default function App() {
       <header className="topbar game-topbar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
         <div className="room-pill"><span className="online-dot" /> SALLE <strong>{game.code}</strong></div>
+        <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper caméra et micro" : "Activer caméra et micro (visible pendant vos tours)"} aria-label="Caméra et micro">{mediaOn ? <Video size={17} /> : <VideoOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
 
       <div className="game-layout">
         <section className="play-column">
+          {game.status !== "lobby" && (
+            <div className={`media-panel ${mediaOn ? "media-live" : ""}`}>
+              {mediaOn && isMyTurn && media.localStream ? (
+                <>
+                  <video ref={localVideoRef} autoPlay playsInline muted className="media-video media-video-local" />
+                  <span className="media-label"><Video size={13} /> À vous de jouer — tout le monde vous regarde<span className="brand-period">.</span></span>
+                </>
+              ) : media.remoteStream ? (
+                <>
+                  <video ref={remoteVideoRef} autoPlay playsInline className="media-video" />
+                  <span className="media-label"><Video size={13} /> Caméra de {activePlayer?.display_name}<span className="brand-period">.</span></span>
+                </>
+              ) : (
+                <span className="media-label media-waiting"><VideoOff size={13} /> {mediaOn ? `En attente de la caméra de ${activePlayer?.display_name ?? "…"}…` : "Caméra coupée — activez-la pour montrer vos tours"}</span>
+              )}
+              {media.error && <span className="media-error">{media.error}</span>}
+            </div>
+          )}
           {game.status === "lobby" ? (
             <div className="lobby-panel">
               <div className="lobby-heading">
