@@ -1,9 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   LETTER_COUNTS,
+  ROOM_CODE_LENGTH,
   canPlayWord,
   drawLetter,
   drawSpecial,
+  generateRoomCode,
   hasApprovalMajority,
   isSpecialCard,
   penaltyForLetter,
@@ -60,10 +62,12 @@ type ResponseState = {
   joker_used: boolean;
   extra_discard: string | null;
   penalty_targets?: string[];
-  votes: Record<string, boolean>;
+  votes_summary?: { approvals: number; total: number };
+  my_vote?: boolean;
 };
 
 class GameLockBusyError extends Error {}
+class TechnicalError extends Error {}
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -82,7 +86,7 @@ function respond(data: unknown, status = 200): Response {
 }
 
 function requireOk<T>(result: { data: T; error: { message: string } | null }): T {
-  if (result.error) throw new Error(result.error.message);
+  if (result.error) throw new TechnicalError(result.error.message);
   return result.data;
 }
 
@@ -99,7 +103,7 @@ async function getPlayers(gameId: string): Promise<Player[]> {
 async function getMember(gameId: string, userId: string): Promise<Player> {
   const member = await admin.from("game_players")
     .select("*").eq("game_id", gameId).eq("user_id", userId).maybeSingle();
-  if (member.error) throw new Error(member.error.message);
+  if (member.error) throw new TechnicalError(member.error.message);
   if (!member.data) throw new Error("Tu ne fais pas partie de cette partie.");
   return member.data as Player;
 }
@@ -112,13 +116,13 @@ async function getHand(player: Player): Promise<Hand> {
 
 async function getDeck(gameId: string): Promise<string[]> {
   const result = await admin.from("game_decks").select("letters").eq("game_id", gameId).single();
-  if (result.error) throw new Error(result.error.message);
+  if (result.error) throw new TechnicalError(result.error.message);
   return result.data.letters as string[];
 }
 
 async function saveDeck(gameId: string, letters: string[]): Promise<void> {
   const result = await admin.from("game_decks").update({ letters }).eq("game_id", gameId);
-  if (result.error) throw new Error(result.error.message);
+  if (result.error) throw new TechnicalError(result.error.message);
 }
 
 async function saveHand(hand: Hand): Promise<void> {
@@ -144,7 +148,7 @@ async function withGameLock<T>(gameId: string, operation: () => Promise<T>): Pro
     target_game_id: gameId,
     lock_token: token,
   });
-  if (acquired.error) throw new Error(acquired.error.message);
+  if (acquired.error) throw new TechnicalError(acquired.error.message);
   if (!acquired.data) throw new GameLockBusyError("Une action est déjà en cours. Réessaie dans un instant.");
   try {
     return await operation();
@@ -153,7 +157,7 @@ async function withGameLock<T>(gameId: string, operation: () => Promise<T>): Pro
       target_game_id: gameId,
       lock_token: token,
     });
-    if (released.error) throw new Error(released.error.message);
+    if (released.error) throw new TechnicalError(released.error.message);
   }
 }
 
@@ -192,7 +196,7 @@ async function advanceTurn(game: Game, activePlayerId: string): Promise<Game> {
   if (active.special_blocked) {
     const result = await admin.from("game_players")
       .update({ special_blocked: false }).eq("id", active.id);
-    if (result.error) throw new Error(result.error.message);
+    if (result.error) throw new TechnicalError(result.error.message);
   }
 
   const nextIndex = (currentIndex + (game.direction === 1 ? 1 : -1) + players.length) % players.length;
@@ -215,8 +219,8 @@ async function finishVote(game: Game): Promise<Game> {
   const players = await getPlayers(game.id);
   const response = game.response;
   const eligibleVoters = players.length - 1;
-  const approvals = Object.values(response.votes).filter(Boolean).length;
-  const accepted = hasApprovalMajority(approvals, eligibleVoters);
+  const summary = await getVoteSummary(game.id);
+  const accepted = hasApprovalMajority(summary.approvals, eligibleVoters);
   const player = players.find((entry) => entry.id === response.player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
   const penaltyTargets = response.penalty_targets ?? [];
@@ -264,13 +268,40 @@ async function finishVote(game: Game): Promise<Game> {
   return await advanceTurn(afterEffect, response.player_id);
 }
 
+async function consumeRateLimit(key: string, maxCount: number, windowInterval: string): Promise<boolean> {
+  const result = await admin.rpc("consume_rate_limit", {
+    subject_key: key,
+    max_count: maxCount,
+    window_interval: windowInterval,
+  });
+  if (result.error) throw new TechnicalError(result.error.message);
+  return result.data === true;
+}
+
+async function getVoteSummary(gameId: string): Promise<{ approvals: number; total: number }> {
+  const result = await admin.from("game_votes").select("approve").eq("game_id", gameId);
+  if (result.error) throw new TechnicalError(result.error.message);
+  const rows = (result.data ?? []) as { approve: boolean }[];
+  return { approvals: rows.filter((row) => row.approve).length, total: rows.length };
+}
+
 async function gameState(gameId: string, userId: string): Promise<Record<string, unknown>> {
   const game = await getGame(gameId);
   const players = await getPlayers(gameId);
   const member = players.find((player) => player.user_id === userId);
   if (!member) throw new Error("Tu ne fais pas partie de cette partie.");
   const hand = await getHand(member);
-  return { game, players, player: member, hand };
+  let response = game.response;
+  if (response && game.status === "voting") {
+    const own = await admin.from("game_votes")
+      .select("approve")
+      .eq("game_id", gameId)
+      .eq("voter_player_id", member.id)
+      .maybeSingle();
+    if (own.error) throw new TechnicalError(own.error.message);
+    response = { ...response, my_vote: own.data?.approve ?? undefined };
+  }
+  return { game: { ...game, response }, players, player: member, hand };
 }
 
 function cleanName(value: unknown): string {
@@ -282,10 +313,11 @@ function cleanName(value: unknown): string {
 
 async function createOrJoin(action: string, body: Record<string, unknown>, userId: string) {
   if (action === "create_room") {
+    if (!(await consumeRateLimit('create_room:' + userId, 5, "10 minutes"))) throw new Error("Trop de salles créées. Réessaie plus tard.");
     const name = cleanName(body.name);
     const seconds = Number(body.turn_seconds ?? 30);
     if (![20, 30, 45, 60].includes(seconds)) throw new Error("Durée de tour invalide.");
-    const code = crypto.randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase();
+    const code = generateRoomCode();
     const game = requireOk(await admin.from("games").insert({
       code,
       host_id: userId,
@@ -301,10 +333,11 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     return await gameState(game.id, userId);
   }
 
+  if (!(await consumeRateLimit('join_room:' + userId, 10, "10 minutes"))) throw new Error("Trop de tentatives de connexion. Réessaie plus tard.");
   const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
-  if (code.length !== 6) throw new Error("Le code de partie doit contenir 6 caractères.");
+  if (code.length !== ROOM_CODE_LENGTH) throw new Error("Le code de partie doit contenir " + ROOM_CODE_LENGTH + " caractères.");
   const gameResult = await admin.from("games").select("*").eq("code", code).maybeSingle();
-  if (gameResult.error) throw new Error(gameResult.error.message);
+  if (gameResult.error) throw new TechnicalError(gameResult.error.message);
   const foundGame = gameResult.data as Game | null;
   if (!foundGame || foundGame.status !== "lobby") throw new Error("Cette salle est introuvable ou déjà commencée.");
   return await withGameLock(foundGame.id, async () => {
@@ -398,6 +431,8 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
   )) {
     throw new Error("La double défausse ou cette lettre n'est pas disponible.");
   }
+  const cleared = await admin.from("game_votes").delete().eq("game_id", game.id);
+  if (cleared.error) throw new TechnicalError(cleared.error.message);
   return await saveGame(game.id, {
     status: "voting",
     response: {
@@ -407,7 +442,7 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       joker_used: jokerUsed,
       extra_discard: extraDiscard,
       penalty_targets: penaltyTargets,
-      votes: {},
+      votes_summary: { approvals: 0, total: 0 },
     },
     vote_deadline: new Date(Date.now() + 5_000).toISOString(),
   });
@@ -481,7 +516,7 @@ async function playSpecial(game: Game, player: Player, body: Record<string, unkn
   } else if (card === "block" && target) {
     const result = await admin.from("game_players")
       .update({ special_blocked: true }).eq("id", target.id);
-    if (result.error) throw new Error(result.error.message);
+    if (result.error) throw new TechnicalError(result.error.message);
   }
   await saveHand(hand);
   if (card === "pass") {
@@ -518,6 +553,9 @@ Deno.serve(async (request: Request) => {
     const auth = await admin.auth.getUser(token);
     if (auth.error || !auth.data.user) return respond({ error: "Session invalide." }, 401);
     const userId = auth.data.user.id;
+    if (!(await consumeRateLimit('action:' + userId, 60, "60 seconds"))) {
+      return respond({ error: "Trop d'actions. Réessaie dans un instant." }, 429);
+    }
     const body = await request.json() as Record<string, unknown>;
     const action = typeof body.action === "string" ? body.action : "";
 
@@ -551,13 +589,21 @@ Deno.serve(async (request: Request) => {
             break;
           }
           if (typeof body.approve !== "boolean") throw new Error("Choisis d'approuver ou de contester.");
-          if (game.response.votes[player.id] !== undefined) throw new Error("Tu as déjà voté.");
-          const votes = { ...game.response.votes, [player.id]: body.approve };
+          const inserted = await admin.from("game_votes").insert({
+            game_id: game.id,
+            voter_player_id: player.id,
+            approve: body.approve,
+          });
+          if (inserted.error) {
+            if (inserted.error.code === "23505") throw new Error("Tu as déjà voté.");
+            throw new TechnicalError(inserted.error.message);
+          }
+          const summary = await getVoteSummary(game.id);
           updatedGame = await saveGame(game.id, {
-            response: { ...game.response, votes },
+            response: { ...game.response, votes_summary: summary },
           });
           const voterCount = (await getPlayers(game.id)).length - 1;
-          if (Object.keys(votes).length >= voterCount) updatedGame = await finishVote(updatedGame);
+          if (summary.total >= voterCount) updatedGame = await finishVote(updatedGame);
           break;
         }
         case "timeout":
@@ -569,6 +615,10 @@ Deno.serve(async (request: Request) => {
       return await gameState(updatedGame.id, userId);
     }));
   } catch (error) {
+    if (error instanceof TechnicalError) {
+      console.error("game-action technical error:", error.message);
+      return respond({ error: "Action impossible. Réessaie dans un instant." }, 500);
+    }
     const message = error instanceof Error ? error.message : "Une erreur inattendue est survenue.";
     return respond({ error: message }, error instanceof GameLockBusyError ? 409 : 400);
   }

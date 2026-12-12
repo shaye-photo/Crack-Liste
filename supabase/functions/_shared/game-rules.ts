@@ -93,3 +93,14 @@ export function pickTheme(previous?: string): string {
 export function isSpecialCard(value: string): value is SpecialCard {
   return (SPECIAL_CARDS as readonly string[]).includes(value);
 }
+
+export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const ROOM_CODE_LENGTH = 7;
+
+export function generateRoomCode(): string {
+  const bytes = new Uint8Array(ROOM_CODE_LENGTH);
+  crypto.getRandomValues(bytes);
+  let code = "";
+  for (const byte of bytes) code += ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length];
+  return code;
+}
