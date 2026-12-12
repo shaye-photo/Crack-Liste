@@ -77,10 +77,10 @@ describe("hard-letter penalties", () => {
 });
 
 describe("theme prompts", () => {
-  it("provides a large, varied set of unique French question prompts", () => {
-    expect(THEMES.length).toBeGreaterThan(100);
+  it("provides a large, varied set of unique short French categories", () => {
+    expect(THEMES.length).toBeGreaterThan(60);
     expect(new Set(THEMES).size).toBe(THEMES.length);
-    expect(THEMES.every((theme) => theme.split(/\s+/).length > 2 && theme.endsWith("?"))).toBe(true);
+    expect(THEMES.every((theme) => theme.length > 1 && theme === theme.trim() && !theme.endsWith("?"))).toBe(true);
   });
 
   it("does not repeat a theme until the catalogue has been used", () => {
