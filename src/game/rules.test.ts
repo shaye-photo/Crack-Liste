@@ -84,8 +84,8 @@ describe("theme prompts", () => {
   });
 
   it("does not repeat a theme until the catalogue has been used", () => {
-    expect(pickTheme(THEMES.slice(1))).toBe(THEMES[0]);
-    expect(THEMES).toContain(pickTheme(THEMES));
-    expect(pickTheme(THEMES)).not.toBe(THEMES[THEMES.length - 1]);
+    expect(pickTheme("normal", THEMES.slice(1))).toBe(THEMES[0]);
+    expect(THEMES).toContain(pickTheme("normal", THEMES));
+    expect(pickTheme("normal", THEMES)).not.toBe(THEMES[THEMES.length - 1]);
   });
 });

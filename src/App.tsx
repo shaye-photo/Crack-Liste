@@ -13,6 +13,8 @@ import {
   DEFAULT_PLAYER_CAPACITY,
   MAX_PLAYER_CAPACITY,
   penaltyForLetter,
+  SPECIAL_CARDS,
+  specialNeedsTarget,
   type SpecialCard,
 } from "./game/rules";
 
@@ -103,6 +105,12 @@ export default function App() {
   const [name, setName] = useState("");
   const [roomCode, setRoomCode] = useState("");
   const [turnSeconds, setTurnSeconds] = useState(30);
+  const [themeMode, setThemeMode] = useState("normal");
+  const [voteSeconds, setVoteSeconds] = useState(8);
+  const [enabledSpecials, setEnabledSpecials] = useState<SpecialCard[]>([
+    "joker", "exchange", "forced_draw", "pass", "double_discard", "steal", "reverse", "block",
+  ]);
+  const [awaitingSpecialTarget, setAwaitingSpecialTarget] = useState(false);
   const [word, setWord] = useState("");
   const [selectedLetter, setSelectedLetter] = useState<string | null | undefined>(undefined);
   const [penaltyTargets, setPenaltyTargets] = useState<string[]>([]);
@@ -263,7 +271,14 @@ export default function App() {
   async function createRoom() {
     setStatusMessage("");
     try {
-      const result = await invoke({ action: "create_room", name, turn_seconds: turnSeconds });
+      const result = await invoke({
+        action: "create_room",
+        name,
+        turn_seconds: turnSeconds,
+        vote_seconds: voteSeconds,
+        theme_mode: themeMode,
+        enabled_specials: enabledSpecials,
+      });
       if (result?.game) setStatusMessage("Ta salle est prête. Invite tes amis avec le code !");
     } catch { /* The error is shown beside the form. */ }
   }
@@ -287,6 +302,7 @@ export default function App() {
       setExchangeLetter("");
       setSelectedCard("");
       setTargetId("");
+      setAwaitingSpecialTarget(false);
     } catch { /* The error is shown in the shared status banner. */ }
   }
 
@@ -391,7 +407,28 @@ export default function App() {
                 <button key={seconds} type="button" className={`duration-option ${turnSeconds === seconds ? "selected" : ""}`} onClick={() => setTurnSeconds(seconds)}>{seconds}s</button>
               ))}
             </div>
-            <button type="button" className="button button-primary full-button" disabled={busy || name.trim().length < 2} onClick={() => void createRoom()}>
+            <div className="field-label">Temps de validation</div>
+            <div className="duration-options">
+              {[5, 8, 12, 20].map((seconds) => (
+                <button key={seconds} type="button" className={`duration-option ${voteSeconds === seconds ? "selected" : ""}`} onClick={() => setVoteSeconds(seconds)}>{seconds}s</button>
+              ))}
+            </div>
+            <div className="field-label">Style de questions</div>
+            <div className="mode-options">
+              {([["enfant", "Enfant"], ["normal", "Normal"], ["humour", "Humour"]] as const).map(([mode, label]) => (
+                <button key={mode} type="button" className={`duration-option ${themeMode === mode ? "selected" : ""}`} onClick={() => setThemeMode(mode)}>{label}</button>
+              ))}
+            </div>
+            <div className="field-label">Cartes spéciales</div>
+            <div className="specials-grid">
+              {SPECIAL_CARDS.map((card) => {
+                const selected = enabledSpecials.includes(card);
+                return (
+                  <button key={card} type="button" className={`special-option ${selected ? "selected" : ""}`} title={SPECIAL_LABELS[card]} onClick={() => setEnabledSpecials(selected ? enabledSpecials.filter((value) => value !== card) : [...enabledSpecials, card])}>{SPECIAL_LABELS[card]}</button>
+                );
+              })}
+            </div>
+            <button type="button" className="button button-primary full-button" disabled={busy || name.trim().length < 2 || enabledSpecials.length === 0} onClick={() => void createRoom()}>
               <Plus size={18} /> Créer une partie
             </button>
             <div className="or-divider"><span /> ou rejoindre tes amis <span /></div>
@@ -572,7 +609,21 @@ export default function App() {
                   )}
                   <form className="word-form" onSubmit={(event) => {
                     event.preventDefault();
-                    if (word.trim()) void act({
+                    if (!word.trim()) return;
+                    if (selectedCard && specialNeedsTarget(selectedCard)) {
+                      if (!targetId) { setAwaitingSpecialTarget(true); return; }
+                      void act({
+                        action: "play_word",
+                        word,
+                        letter: selectedLetter ?? null,
+                        extra_discard: extraDiscard || null,
+                        penalty_targets: penaltyTargets,
+                        special_card: selectedCard,
+                        special_targets: [targetId],
+                      });
+                      return;
+                    }
+                    void act({
                       action: "play_word",
                       word,
                       letter: selectedLetter ?? null,
@@ -606,11 +657,37 @@ export default function App() {
                         })}
                       </div>
                       {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
+                        <>
                         <div className="special-play-row">
                           {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
-                          {["forced_draw", "steal", "block"].includes(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Joueur cible"><option value="">Choisir un joueur</option>{players.filter((player) => player.id !== me?.id).map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
-                          <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter, target_id: targetId })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter))) || (["forced_draw", "steal", "block"].includes(selectedCard) && !targetId)}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>
+                          {specialNeedsTarget(selectedCard) && <span className="special-with-word">Choisis ton mot : la cible se choisit après ta réponse.</span>}
+                          {!specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter)))}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>}
                         </div>
+                        {awaitingSpecialTarget && selectedCard && specialNeedsTarget(selectedCard) && (
+                          <div className="penalty-target-picker" role="group" aria-label="Cible de la carte spéciale">
+                            <p><Shield size={15} /> Le mot « {word} » est prêt. Choisis l'adversaire sur qui appliquer « {SPECIAL_LABELS[selectedCard]} ».</p>
+                            <div className="penalty-target-field">
+                              <span>Cible</span>
+                              <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Adversaire ciblé par la carte">
+                                <option value="">Choisir un adversaire</option>
+                                {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
+                              </select>
+                            </div>
+                            <div className="vote-actions">
+                              <button type="button" className="button button-special" onClick={() => void act({
+                                action: "play_word",
+                                word,
+                                letter: selectedLetter ?? null,
+                                extra_discard: extraDiscard || null,
+                                penalty_targets: penaltyTargets,
+                                special_card: selectedCard,
+                                special_targets: [targetId],
+                              })} disabled={busy || !targetId}><ArrowRight size={15} /> Jouer « {word} »</button>
+                              <button type="button" className="button button-pass" onClick={() => setAwaitingSpecialTarget(false)} disabled={busy}>Annuler</button>
+                            </div>
+                          </div>
+                        )}
+                        </>
                       )}
                     </div>
                   )}
