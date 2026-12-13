@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
   CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Headphones,
-  Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Music, Plus,
+  Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Music, Plus, Radio,
   RefreshCw, RotateCcw, Send, Shield, SkipForward, Sparkles, Swords, Trophy,
   Users, VolumeX, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import { duckMusic, musicPref, playEffect, setMusic, unlockAudio } from "./media/gameAudio";
+import { duckMusic, musicSourcePref, playEffect, setMusicSource, unlockAudio, type MusicSource } from "./media/gameAudio";
 import { useTurnMedia } from "./media/useTurnMedia";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
@@ -125,7 +125,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
-  const [musicOn, setMusicOn] = useState(musicPref);
+  const [musicSource, setMusicSourceState] = useState<MusicSource>(musicSourcePref);
   const [gameLeft, setGameLeft] = useState(0);
   const timeoutSent = useRef(false);
   const prevStatus = useRef<GameStatus | null>(null);
@@ -133,10 +133,14 @@ export default function App() {
   const prevSpecials = useRef(-1);
   const turnExtended = useRef(false);
 
+  const remoteAudioRefs = useRef(new Map<string, HTMLAudioElement>());
+
   useEffect(() => {
     const handler = () => {
       unlockAudio();
-      if (musicPref()) setMusic(true);
+      const source = musicSourcePref();
+      if (source !== "off") setMusicSource(source);
+      remoteAudioRefs.current.forEach((element) => { void element.play().catch(() => undefined); });
     };
     window.addEventListener("pointerdown", handler);
     return () => window.removeEventListener("pointerdown", handler);
@@ -519,7 +523,12 @@ export default function App() {
         {gameLeft > 0 && game.status !== "finished" && me?.user_id === game.host_id && (
           <button className="icon-button" onClick={() => void act({ action: "extend_time" })} disabled={busy} title="Prolonger la partie de 15 minutes" aria-label="Prolonger la partie"><Plus size={17} /></button>
         )}
-        <button className={`icon-button media-toggle ${musicOn ? "media-on" : ""}`} onClick={() => { const next = !musicOn; setMusicOn(next); setMusic(next); }} title={musicOn ? "Couper la musique d'ambiance" : "Activer la musique d'ambiance"} aria-label="Musique d'ambiance">{musicOn ? <Music size={17} /> : <VolumeX size={17} />}</button>
+        <button className={`icon-button media-toggle ${musicSource !== "off" ? "media-on" : ""}`} onClick={() => {
+          const order: MusicSource[] = ["off", "synth", "radio"];
+          const next = order[(order.indexOf(musicSource) + 1) % order.length];
+          setMusicSourceState(next);
+          setMusicSource(next);
+        }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio chill" : "Musique : radio chill (SomaFM) — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro (salle audio)" : "Activer la salle audio — tout le monde peut se parler"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
@@ -527,7 +536,16 @@ export default function App() {
       <div className="game-layout">
         <section className="play-column">
           {Object.entries(media.remoteStreams).map(([peerId, stream]) => (
-            <audio key={peerId} autoPlay ref={(element) => { if (element) element.srcObject = stream; }} />
+            <audio key={peerId} autoPlay ref={(element) => {
+              if (element) {
+                element.setAttribute("playsinline", "");
+                element.srcObject = stream;
+                void element.play().catch(() => undefined);
+                remoteAudioRefs.current.set(peerId, element);
+              } else {
+                remoteAudioRefs.current.delete(peerId);
+              }
+            }} />
           ))}
           {game.status !== "lobby" && (
             <div className="score-strip">

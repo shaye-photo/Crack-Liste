@@ -1,6 +1,10 @@
 type EffectName = "turn" | "vote" | "special" | "victory";
 
+export type MusicSource = "off" | "synth" | "radio";
+
 const MUSIC_KEY = "crack-liste-music";
+const RADIO_URL = "https://ice1.somafm.com/groovesalad-128-mp3";
+const RADIO_DUCK_LEVEL = 0.2;
 const MUSIC_LEVEL = 0.22;
 const DUCK_LEVEL = 0.06;
 const FX_LEVEL = 0.16;
@@ -19,21 +23,49 @@ let schedulerTimer: number | null = null;
 let nextChordTime = 0;
 let chordIndex = 0;
 let ducked = false;
-let musicWanted = false;
 let listenersBound = false;
+let radioEl: HTMLAudioElement | null = null;
 
 function bindLifecycle(): void {
   if (listenersBound) return;
   listenersBound = true;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !ctx) return;
-    if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
-    if (musicWanted && schedulerTimer !== null) nextChordTime = ctx.currentTime + 0.1;
+    if (document.visibilityState !== "visible") return;
+    if (ctx) {
+      if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+      if (schedulerTimer !== null) nextChordTime = ctx.currentTime + 0.1;
+    }
+    if (radioEl && musicSourcePref() === "radio" && radioEl.paused) void radioEl.play().catch(() => undefined);
   });
 }
 
-export function musicPref(): boolean {
-  return localStorage.getItem(MUSIC_KEY) === "on";
+export function musicSourcePref(): MusicSource {
+  const value = localStorage.getItem(MUSIC_KEY);
+  return value === "synth" || value === "radio" ? value : value === "on" ? "synth" : "off";
+}
+
+function startRadio(): void {
+  if (!radioEl) {
+    radioEl = new Audio(RADIO_URL);
+    radioEl.preload = "auto";
+  }
+  radioEl.volume = ducked ? RADIO_DUCK_LEVEL : 1;
+  void radioEl.play().catch(() => undefined);
+}
+
+function stopRadio(): void {
+  if (radioEl) radioEl.pause();
+}
+
+export function setMusicSource(source: MusicSource): void {
+  localStorage.setItem(MUSIC_KEY, source);
+  if (source === "radio") {
+    setSynth(false);
+    startRadio();
+  } else {
+    stopRadio();
+    setSynth(source === "synth");
+  }
 }
 
 export function unlockAudio(): void {
@@ -99,9 +131,7 @@ function tick(): void {
   }
 }
 
-export function setMusic(on: boolean): void {
-  localStorage.setItem(MUSIC_KEY, on ? "on" : "off");
-  musicWanted = on;
+function setSynth(on: boolean): void {
   const context = getCtx();
   unlockAudio();
   if (on && schedulerTimer === null) {
@@ -126,6 +156,7 @@ export function duckMusic(on: boolean): void {
   if (musicBus && ctx && schedulerTimer !== null) {
     musicBus.gain.setTargetAtTime(on ? DUCK_LEVEL : MUSIC_LEVEL, ctx.currentTime, 0.5);
   }
+  if (radioEl) radioEl.volume = on ? RADIO_DUCK_LEVEL : 1;
 }
 
 function note(freq: number, start: number, duration: number, level = 1): void {
