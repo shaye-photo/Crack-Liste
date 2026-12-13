@@ -65,6 +65,7 @@ type Player = {
   letter_count: number;
   special_count: number;
   special_blocked: boolean;
+  rejoin_token?: string | null;
 };
 
 type Hand = {
@@ -96,6 +97,7 @@ const RATE_LIMITS: Array<{ action: string; max: number; windowMs: number; messag
   { action: "vote", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
   { action: "play_word", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
   { action: "play_special", max: 40, windowMs: 60_000, message: "Ralentis un peu. Réessaie dans un instant." },
+  { action: "rejoin_room", max: 10, windowMs: 60_000, message: "Trop de tentatives de reconnexion. Réessaie dans un instant." },
 ];
 const recentAttempts = new Map<string, number[]>();
 
@@ -147,9 +149,21 @@ async function getGame(gameId: string): Promise<Game> {
 }
 
 async function getPlayers(gameId: string): Promise<Player[]> {
-  return requireOk(
+  const players = requireOk(
     await admin.from("game_players").select("*").eq("game_id", gameId).order("seat"),
   ) as Player[];
+  return players.map((player) => ({ ...player, rejoin_token: undefined }));
+}
+
+async function attachRejoinToken(playerId: string): Promise<string | null> {
+  const token = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+  const result = await admin.from("game_players")
+    .update({ rejoin_token: token }).eq("id", playerId).select("rejoin_token").single();
+  if (result.error) {
+    console.error("rejoin_token indisponible :", result.error.message);
+    return null;
+  }
+  return (result.data as { rejoin_token: string | null }).rejoin_token;
 }
 
 async function getMember(gameId: string, userId: string): Promise<Player> {
@@ -403,8 +417,7 @@ async function closeRoom(game: Game, player: Player): Promise<Game> {
 async function gameState(gameId: string, userId: string): Promise<Record<string, unknown>> {
   const game = await getGame(gameId);
   const players = await getPlayers(gameId);
-  const member = players.find((player) => player.user_id === userId);
-  if (!member) throw new Error("Tu ne fais pas partie de cette partie.");
+  const member = await getMember(gameId, userId);
   const hand = await getHand(member);
   return { game, players, player: member, hand };
 }
@@ -461,7 +474,37 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
       player_id: player.id, game_id: game.id, user_id: userId,
     }));
     requireOk(await admin.from("game_decks").insert({ game_id: game.id }));
+    await attachRejoinToken(player.id);
     return await gameState(game.id, userId);
+  }
+
+  if (action === "rejoin_room") {
+    const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+    if (code.length !== 6) throw new Error("Le code de partie doit contenir 6 caractères.");
+    const key = typeof body.rejoin_key === "string" ? body.rejoin_key.trim() : "";
+    if (!key) throw new Error("Il faut ta clé de reprise pour te reconnecter.");
+    const gameResult = await admin.from("games").select("*").eq("code", code).maybeSingle();
+    if (gameResult.error) throw new Error(gameResult.error.message);
+    const foundGame = gameResult.data as Game | null;
+    if (!foundGame) throw new Error("Aucune partie avec ce code.");
+    const freshGame = await expireIfStale(foundGame);
+    if (freshGame.status === "finished") throw new Error("Cette partie est terminée ou expirée.");
+    const playerResult = await admin.from("game_players")
+      .select("*").eq("game_id", freshGame.id).eq("rejoin_token", key).maybeSingle();
+    if (playerResult.error) throw new Error(playerResult.error.message);
+    const rejoining = playerResult.data as Player | null;
+    if (!rejoining) throw new Error("Clé de reprise invalide pour cette salle.");
+    const selfRow = await admin.from("game_players")
+      .select("id").eq("game_id", freshGame.id).eq("user_id", userId).maybeSingle();
+    if (selfRow.error) throw new Error(selfRow.error.message);
+    if (selfRow.data) return await gameState(freshGame.id, userId);
+    if (rejoining.user_id !== userId) {
+      const movedPlayer = requireOk(await admin.from("game_players")
+        .update({ user_id: userId }).eq("id", rejoining.id).select("*").single()) as Player;
+      requireOk(await admin.from("player_hands")
+        .update({ user_id: userId }).eq("player_id", movedPlayer.id));
+    }
+    return await gameState(freshGame.id, userId);
   }
 
   const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
@@ -490,6 +533,7 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     requireOk(await admin.from("player_hands").insert({
       player_id: player.id, game_id: game.id, user_id: userId,
     }));
+    await attachRejoinToken(player.id);
     return await gameState(game.id, userId);
   });
 }
@@ -825,7 +869,7 @@ Deno.serve(async (request: Request) => {
       if (limitMessage) return respond({ error: limitMessage }, 429);
     }
 
-    if (action === "create_room" || action === "join_room") {
+    if (action === "create_room" || action === "join_room" || action === "rejoin_room") {
       return respond(await createOrJoin(action, body, userId));
     }
     if (typeof body.game_id !== "string") throw new Error("Partie introuvable.");

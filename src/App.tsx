@@ -4,9 +4,10 @@ import {
   CircleHelp, Clock3, Copy, Crown, DoorClosed, DoorOpen, Eye, EyeOff, Flame, Headphones,
   Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Music, Plus, Radio,
   RefreshCw, RotateCcw, Send, Shield, SkipForward, Sparkles, Swords, Trophy,
-  Users, VolumeX, X,
+  Users, VolumeX, X, QrCode,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import QRCode from "qrcode";
 import { duckMusic, musicSourcePref, playEffect, RADIO_STATIONS, setMusicSource, setRadioStation, radioStationPref, unlockAudio, type MusicSource, type RadioStationId } from "./media/gameAudio";
 import { useTurnMedia } from "./media/useTurnMedia";
 import type { RealtimeChannel } from "@supabase/supabase-js";
@@ -28,6 +29,7 @@ type GamePlayer = {
   letter_count: number;
   special_count: number;
   special_blocked: boolean;
+  rejoin_token?: string | null;
 };
 type GameResponse = {
   player_id: string;
@@ -61,6 +63,60 @@ type Hand = { letters: string[]; specials: SpecialCard[] };
 type GameState = { game: Game; players: GamePlayer[]; player: GamePlayer; hand: Hand };
 
 const SAVED_GAME_KEY = "crack-liste-game";
+const REJOIN_STORE_KEY = "crack-liste-rejoin-keys";
+
+type RejoinEntry = { code: string; key: string };
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+};
+
+function readRejoinEntries(): RejoinEntry[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(REJOIN_STORE_KEY) ?? "{}") as Record<string, string>;
+    return Object.entries(parsed)
+      .filter(([code, key]) => code.length === 6 && Boolean(key))
+      .map(([code, key]) => ({ code, key }))
+      .slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+function saveRejoinEntry(code: string, key: string | null | undefined): void {
+  if (!key || code.length !== 6) return;
+  let raw: Record<string, string> = {};
+  try {
+    raw = JSON.parse(localStorage.getItem(REJOIN_STORE_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    raw = {};
+  }
+  raw[code] = key;
+  const entries = Object.entries(raw).slice(-3);
+  localStorage.setItem(REJOIN_STORE_KEY, JSON.stringify(Object.fromEntries(entries)));
+}
+
+function dropRejoinEntry(code: string): void {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REJOIN_STORE_KEY) ?? "{}") as Record<string, string>;
+    delete raw[code];
+    localStorage.setItem(REJOIN_STORE_KEY, JSON.stringify(raw));
+  } catch {
+    localStorage.removeItem(REJOIN_STORE_KEY);
+  }
+}
+
+function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
+  const scope = window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike };
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
 const SPECIAL_LABELS: Record<SpecialCard, string> = {
   joker: "Joker",
   exchange: "Échange",
@@ -129,6 +185,14 @@ export default function App() {
   const [radioStation, setRadioStationState] = useState<RadioStationId>(radioStationPref);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [gameLeft, setGameLeft] = useState(0);
+  const [rejoinEntries, setRejoinEntries] = useState<RejoinEntry[]>(readRejoinEntries);
+  const [inviteQr, setInviteQr] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferQr, setTransferQr] = useState("");
+  const [dictationSupported] = useState(() => Boolean(speechRecognitionCtor()));
+  const [listening, setListening] = useState(false);
+  const [dictationNote, setDictationNote] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const timeoutSent = useRef(false);
   const prevStatus = useRef<GameStatus | null>(null);
   const prevCurrent = useRef<string | null>(null);
@@ -173,6 +237,8 @@ export default function App() {
     setState(data);
     setErrorMessage("");
     localStorage.setItem(SAVED_GAME_KEY, data.game.id);
+    if (data.game.status === "finished") dropRejoinEntry(data.game.code);
+    else saveRejoinEntry(data.game.code, data.player.rejoin_token);
   }, []);
 
   const invoke = useCallback(async (body: Record<string, unknown>, keepBusy = true) => {
@@ -410,11 +476,119 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (!authReady || state) return;
+    const params = new URLSearchParams(window.location.search);
+    const rejoinCode = params.get("rejoin")?.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) ?? "";
+    const rejoinKey = params.get("key") ?? "";
+    if (rejoinCode.length === 6 && rejoinKey) {
+      window.history.replaceState({}, "", window.location.pathname);
+      setErrorMessage("");
+      void invoke({ action: "rejoin_room", code: rejoinCode, rejoin_key: rejoinKey })
+        .then(() => setStatusMessage("Partie récupérée sur cet appareil !"))
+        .catch(() => setErrorMessage("Reprise impossible : vérifie le QR code et que la partie est toujours en cours."));
+      return;
+    }
+    const joinCode = params.get("join")?.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) ?? "";
+    if (joinCode.length === 6) {
+      window.history.replaceState({}, "", window.location.pathname);
+      setRoomCode(joinCode);
+    }
+  }, [authReady, state, invoke]);
+
+  useEffect(() => {
+    const currentGame = state?.game;
+    if (!currentGame) {
+      setInviteQr("");
+      setTransferOpen(false);
+      setTransferQr("");
+      return;
+    }
+    const base = window.location.origin + window.location.pathname;
+    void QRCode.toDataURL(`${base}?join=${currentGame.code}`, { width: 180, margin: 1 })
+      .then((url) => setInviteQr(url))
+      .catch(() => setInviteQr(""));
+  }, [state?.game?.code]);
+
+  useEffect(() => {
+    const currentGame = state?.game;
+    const token = state?.player?.rejoin_token;
+    if (!transferOpen || !currentGame || !token) {
+      setTransferQr("");
+      return;
+    }
+    const base = window.location.origin + window.location.pathname;
+    void QRCode.toDataURL(`${base}?rejoin=${currentGame.code}&key=${token}`, { width: 280, margin: 1 })
+      .then((url) => setTransferQr(url))
+      .catch(() => setTransferQr(""));
+  }, [transferOpen, state?.game?.code, state?.player?.rejoin_token]);
+
+  useEffect(() => {
+    if (state?.game) return;
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+    setListening(false);
+  }, [state?.game]);
+
+  function toggleDictation() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const Ctor = speechRecognitionCtor();
+    if (!Ctor) {
+      setDictationNote("La dictée n’est pas disponible sur ce navigateur.");
+      return;
+    }
+    const recognition = new Ctor();
+    recognition.lang = "fr-FR";
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.continuous = false;
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        transcript += event.results[index][0].transcript;
+      }
+      setWord(transcript.trim().replace(/[.,!?;:]/g, "").toUpperCase().slice(0, 40));
+    };
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    recognition.onerror = (event) => {
+      recognitionRef.current = null;
+      setListening(false);
+      if (event.error !== "aborted" && event.error !== "no-speech") {
+        setDictationNote(event.error === "not-allowed" ? "Accès micro refusé pour la dictée." : `Dictée interrompue (${event.error}). Réessaie.`);
+      }
+    };
+    recognitionRef.current = recognition;
+    setDictationNote("");
+    setListening(true);
+    recognition.start();
+  }
+
+  async function resumeGame(entry: RejoinEntry) {
+    setBusy(true);
+    setStatusMessage("");
+    try {
+      await invoke({ action: "rejoin_room", code: entry.code, rejoin_key: entry.key });
+      setStatusMessage(`Te voilà de retour dans la salle ${entry.code} !`);
+    } catch {
+      dropRejoinEntry(entry.code);
+      setRejoinEntries(readRejoinEntries());
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function leaveRoom() {
     localStorage.removeItem(SAVED_GAME_KEY);
     setState(null);
     setErrorMessage("");
     setStatusMessage("");
+    setRejoinEntries(readRejoinEntries());
   }
 
   const game = state?.game;
@@ -525,6 +699,16 @@ export default function App() {
               <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={6} />
               <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 6}><DoorOpen size={17} /> Rejoindre</button>
             </form>
+            {rejoinEntries.length > 0 && (
+              <div className="resume-list">
+                <div className="field-label">Reprendre une partie en cours</div>
+                {rejoinEntries.map((entry) => (
+                  <button key={entry.code} type="button" className="button button-outline resume-button" onClick={() => void resumeGame(entry)} disabled={busy}>
+                    <RotateCcw size={15} /> Salle {entry.code}
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="entry-footnote"><LockKeyhole size={13} /> Pas de compte à créer. Juste tes amis et un bon mot.</p>
           </div>
         </section>
@@ -550,6 +734,7 @@ export default function App() {
           setMusicSource(next);
         }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio" : "Musique : radio en direct — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro et les effets sonores partagés" : "Activer le micro et partager les effets sonores du jeu"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
+        <button className="icon-button" onClick={() => setTransferOpen(true)} title="Reprendre la partie sur un autre appareil" aria-label="Transférer la partie"><QrCode size={17} /></button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
 
@@ -617,6 +802,13 @@ export default function App() {
               <button type="button" className="invite-code" onClick={() => void copyCode()}>
                 <span><small>CODE DE LA PARTIE</small><strong>{game.code}</strong></span>
                 <span className="copy-chip"><Copy size={15} /> Copier</span>
+              </button>
+              <div className="lobby-qr-row">
+                {inviteQr && <img className="lobby-qr" src={inviteQr} alt="QR code pour rejoindre la salle" />}
+                <span>Scanne ce QR pour rejoindre la salle depuis un téléphone.</span>
+              </div>
+              <button type="button" className="transfer-link" onClick={() => setTransferOpen(true)}>
+                <QrCode size={14} /> Reprendre cette partie sur un autre appareil
               </button>
               <div className="lobby-list-heading">
                 <span>JOUEURS</span>
@@ -769,8 +961,12 @@ export default function App() {
                           void invoke({ action: "extend_turn", game_id: state.game.id }, false).catch(() => { turnExtended.current = false; });
                         }
                       }} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
+                      {dictationSupported && (
+                        <button type="button" className={`icon-button dictation-button ${listening ? "listening" : ""}`} onClick={toggleDictation} disabled={busy || selectedLetter === undefined} title="Dicter ta réponse" aria-label="Dicter ta réponse"><Mic size={17} /></button>
+                      )}
                       <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
                     </div>
+                    {dictationNote && <span className="form-hint">{dictationNote}</span>}
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
                     {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
                       <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
@@ -826,6 +1022,17 @@ export default function App() {
       </div>
       {(errorMessage || statusMessage) && <div className={`toast ${errorMessage ? "toast-error" : ""}`} role="status">{errorMessage || statusMessage}<button onClick={() => { setErrorMessage(""); setStatusMessage(""); }} aria-label="Fermer"><X size={15} /></button></div>}
       <footer className="game-footer"><span>CRACK LISTE · LES MOTS N’ONT QU’À BIEN SE TENIR</span><span>{players.length} JOUEUR(S) EN LIGNE</span></footer>
+      {transferOpen && game && (
+        <div className="transfer-overlay" onClick={() => setTransferOpen(false)} role="dialog" aria-modal="true">
+          <div className="transfer-card" onClick={(event) => event.stopPropagation()}>
+            <div className="card-kicker"><QrCode size={15} /> TRANSFÉRER LA PARTIE</div>
+            <p className="small-note">Scanne ce QR avec l’autre appareil pour y reprendre <strong>ta main, tes cartes et ton tour</strong> dans la salle {game.code}.</p>
+            {transferQr ? <img className="transfer-qr" src={transferQr} alt="QR code de reprise de partie" /> : <div className="loader" />}
+            <p className="small-note">Sans scan : ouvre le site sur l’autre appareil puis saisis le code <strong>{game.code}</strong> et la clé <code>{state?.player?.rejoin_token ?? "…"}</code>.</p>
+            <button type="button" className="button button-outline" onClick={() => setTransferOpen(false)}>Fermer</button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
