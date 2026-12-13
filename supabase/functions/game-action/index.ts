@@ -311,7 +311,7 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
       hand.specials.splice(cardIndex, 1);
     }
     await saveHand(hand);
-    if (response.special_card) {
+    if (response.special_card && (response.special_targets ?? []).length > 0) {
       const cardIndex = hand.specials.indexOf(response.special_card);
       if (cardIndex < 0) throw new Error("La carte spéciale n'est plus dans la main.");
       hand.specials.splice(cardIndex, 1);
@@ -550,14 +550,16 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
     }
     if (!hand.specials.includes(rawSpecialCard)) throw new Error("Tu ne possèdes pas cette carte.");
     if (player.special_blocked) throw new Error("Tu ne peux pas jouer de carte spéciale pendant ce tour.");
-    if (!Array.isArray(rawSpecialTargets) || rawSpecialTargets.some((targetId) => typeof targetId !== "string")) {
-      throw new Error("Choisis un adversaire pour la carte spéciale.");
-    }
-    specialTargets = [...new Set(rawSpecialTargets as string[])];
-    if (specialTargets.length !== 1) throw new Error("Choisis exactement un adversaire pour cette carte.");
-    const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
-    if (specialTargets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
-      throw new Error("La cible de la carte spéciale doit être un adversaire.");
+    if (Array.isArray(rawSpecialTargets) && rawSpecialTargets.length > 0) {
+      if (rawSpecialTargets.some((targetId) => typeof targetId !== "string")) {
+        throw new Error("Choisis un adversaire pour la carte spéciale.");
+      }
+      specialTargets = [...new Set(rawSpecialTargets as string[])];
+      if (specialTargets.length !== 1) throw new Error("Choisis exactement un adversaire pour cette carte.");
+      const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
+      if (specialTargets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
+        throw new Error("La cible de la carte spéciale doit être un adversaire.");
+      }
     }
     specialCard = rawSpecialCard;
   }
@@ -575,6 +577,26 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       votes: {},
     },
     vote_deadline: new Date(Date.now() + (game.vote_seconds ?? 8) * 1000).toISOString(),
+  });
+}
+
+async function chooseSpecialTarget(game: Game, player: Player, body: Record<string, unknown>): Promise<Game> {
+  if (game.status !== "voting" || !game.response) throw new Error("Aucune réponse à compléter.");
+  if (game.response.player_id !== player.id) throw new Error("Seul le joueur actif choisit la cible.");
+  if (!game.response.special_card || !specialNeedsTarget(game.response.special_card)) {
+    throw new Error("Cette réponse n'a pas de carte spéciale à cibler.");
+  }
+  const rawTargets = body.targets ?? [];
+  if (!Array.isArray(rawTargets) || rawTargets.length !== 1 || rawTargets.some((targetId) => typeof targetId !== "string")) {
+    throw new Error("Choisis exactement un adversaire pour cette carte.");
+  }
+  const targets = [...new Set(rawTargets as string[])];
+  const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
+  if (targets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
+    throw new Error("La cible de la carte spéciale doit être un adversaire.");
+  }
+  return await saveGame(game.id, {
+    response: { ...game.response, special_targets: targets },
   });
 }
 
@@ -728,6 +750,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "play_special":
           updatedGame = await playSpecial(game, player, body);
+          break;
+        case "special_targets":
+          updatedGame = await chooseSpecialTarget(game, player, body);
           break;
         case "increase_capacity":
           updatedGame = await increaseCapacity(game, player);
