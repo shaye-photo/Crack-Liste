@@ -350,7 +350,16 @@ export default function App() {
 
   async function act(body: Record<string, unknown>) {
     try {
-      await invoke({ ...body, game_id: state?.game.id });
+      try {
+        await invoke({ ...body, game_id: state?.game.id });
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("déjà en cours")) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await invoke({ ...body, game_id: state?.game.id });
+        } else {
+          throw error;
+        }
+      }
       setWord("");
       setSelectedLetter(undefined);
       setPenaltyTargets([]);
@@ -396,7 +405,6 @@ export default function App() {
   const eligibleToVote = Boolean(me && game?.response && game.response.player_id !== me.id && !hasVoted);
   const myVote = game?.response && me ? game.response.votes[me.id] : undefined;
   const winner = players.find((player) => player.id === game?.winner_id);
-  const penaltyCount = typeof selectedLetter === "string" ? penaltyForLetter(selectedLetter) : 0;
   const opponentPlayers = players.filter((player) => player.id !== me?.id);
   const extraDiscardOptions = state && selectedLetter !== undefined ? [...state.hand.letters] : [];
   if (typeof selectedLetter === "string") {
@@ -616,6 +624,37 @@ export default function App() {
                       <span>Si le mot est approuvé, piochent : {formatPenaltyTargets(game.response.penalty_targets, players)}.</span>
                     </div>
                   ) : null}
+                  {game.response.letter && penaltyForLetter(game.response.letter) > 0 && !(game.response.penalty_targets ?? []).length && (
+                    game.response.player_id === me?.id ? (
+                      <div className="penalty-target-picker" role="group" aria-label="Cibles des pioches">
+                        <p><Shield size={15} /> Ton mot est en vote. La lettre {game.response.letter} inflige {penaltyForLetter(game.response.letter)} pioche{penaltyForLetter(game.response.letter) > 1 ? "s" : ""} — choisis qui pioche si le mot est approuvé :</p>
+                        {Array.from({ length: penaltyForLetter(game.response.letter) }, (_, index) => (
+                          <label key={`vote-penalty-${index}`} className="penalty-target-field">
+                            <span>Pioche {index + 1}</span>
+                            <select
+                              value={penaltyTargets[index] ?? ""}
+                              onChange={(event) => setPenaltyTargets((current) => {
+                                const next = [...current];
+                                while (next.length < index) next.push("");
+                                next[index] = event.target.value;
+                                return next;
+                              })}
+                              aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
+                            >
+                              <option value="">Choisir un adversaire</option>
+                              {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
+                            </select>
+                          </label>
+                        ))}
+                        <span className="form-hint">Sans choix de ta part avant la fin du vote, les pioches seront distribuées au hasard.</span>
+                        <div className="vote-actions">
+                          <button type="button" className="button button-special" onClick={() => void act({ action: "penalty_targets", targets: penaltyTargets })} disabled={busy || penaltyTargets.length !== penaltyForLetter(game.response.letter) || penaltyTargets.some((targetId) => !targetId)}><ArrowRight size={15} /> Distribuer les pioches</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="vote-penalty"><Shield size={15} /><span>Pioches à distribuer après validation du mot.</span></div>
+                    )
+                  )}
                   {game.response.special_card && specialNeedsTarget(game.response.special_card) && (
                     game.response.player_id === me?.id && !(game.response.special_targets ?? []).length ? (
                       <div className="penalty-target-picker" role="group" aria-label="Cible de la carte spéciale">
@@ -645,7 +684,7 @@ export default function App() {
                   ) : (
                     <div className="vote-confirmation"><Eye size={15} /> Le joueur ne vote pas sur sa réponse</div>
                   )}
-                  <p className="vote-footnote">Si le vote se termine avant la fin du délai, plus de la moitié doit approuver. À l’expiration, la réponse est acceptée automatiquement.</p>
+                  <p className="vote-footnote">Si le vote se termine avant la fin du délai, plus de la moitié doit approuver. À l’expiration sans vote, la réponse est acceptée — sauf s’il y a plus de contestations que d’approbations.</p>
                 </div>
               )}
 
@@ -663,28 +702,7 @@ export default function App() {
                     )}
                   </div>
                   {state.hand.letters.length === 0 && (
-                    <p className="small-note">Plus de lettres ! Utilise ton joker ou tes cartes spéciales restantes pour gagner.</p>
-                  )}
-                  {penaltyCount > 0 && (
-                    <div className="penalty-target-picker" role="group" aria-label="Choisir les cibles des pioches">
-                      <p><Shield size={15} /> La lettre {selectedLetter} inflige {penaltyCount} pioche{penaltyCount > 1 ? "s" : ""} aux adversaires si le mot est approuvé.</p>
-                      {penaltyTargets.map((targetId, index) => (
-                        <label key={`penalty-${index}`} className="penalty-target-field">
-                          <span>Pioche {index + 1}</span>
-                          <select
-                            value={targetId}
-                            onChange={(event) => setPenaltyTargets((current) => current.map(
-                              (target, targetIndex) => targetIndex === index ? event.target.value : target,
-                            ))}
-                            aria-label={`Choisir l’adversaire pour la pioche ${index + 1}`}
-                          >
-                            <option value="">Choisir un adversaire</option>
-                            {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
-                          </select>
-                        </label>
-                      ))}
-                      <span className="form-hint">Tu peux attribuer plusieurs pioches au même joueur.</span>
-                    </div>
+                    <p className="small-note">Plus de lettres ! Utilise ton joker si tu l’as, sinon passe ton tour pour piocher.</p>
                   )}
                   <form className="word-form" onSubmit={(event) => {
                     event.preventDefault();
@@ -694,14 +712,13 @@ export default function App() {
                       word,
                       letter: selectedLetter ?? null,
                       extra_discard: extraDiscard || null,
-                      penalty_targets: penaltyTargets,
                       special_card: selectedCard && specialNeedsTarget(selectedCard) ? selectedCard : undefined,
                     });
                   }}>
                     <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
                     <div className="word-input-row">
                       <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => setWord(event.target.value)} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
-                      <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker")) || penaltyTargets.some((targetId) => !targetId)}><Send size={17} /> Jouer</button>
+                      <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
                     </div>
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
                     {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (

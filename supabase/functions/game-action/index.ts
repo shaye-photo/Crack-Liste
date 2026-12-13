@@ -231,7 +231,7 @@ async function drawToHand(game: Game, player: Player, count = 1): Promise<Game> 
 
 async function finishIfWon(game: Game): Promise<Game> {
   const players = await getPlayers(game.id);
-  const winner = players.find((player) => player.letter_count === 0 && player.special_count === 0);
+  const winner = players.find((player) => player.letter_count === 0);
   if (!winner) return game;
   return await saveGame(game.id, {
     status: "finished",
@@ -285,7 +285,10 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
   const response = game.response;
   const eligibleVoters = players.length - 1;
   const approvals = Object.values(response.votes).filter(Boolean).length;
-  const accepted = isResponseAccepted(approvals, eligibleVoters, deadlineExpired);
+  const rejections = Object.values(response.votes).filter((vote) => !vote).length;
+  const accepted = deadlineExpired
+    ? (Object.keys(response.votes).length === 0 || approvals > rejections)
+    : isResponseAccepted(approvals, eligibleVoters);
   const player = players.find((entry) => entry.id === response.player_id);
   if (!player) throw new Error("Le joueur actif est introuvable.");
   const penaltyTargets = response.penalty_targets ?? [];
@@ -340,8 +343,14 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
         }
       }
     }
+    const penaltyCount = penaltyForLetter(response.letter);
+    let effectivePenaltyTargets = penaltyTargets;
+    if (penaltyCount > 0 && effectivePenaltyTargets.length === 0) {
+      const opponents = players.filter((entry) => entry.id !== player.id);
+      effectivePenaltyTargets = Array.from({ length: penaltyCount }, () => opponents[Math.floor(Math.random() * opponents.length)].id);
+    }
     const penaltiesByPlayer = new Map<string, number>();
-    for (const targetId of penaltyTargets) {
+    for (const targetId of effectivePenaltyTargets) {
       penaltiesByPlayer.set(targetId, (penaltiesByPlayer.get(targetId) ?? 0) + 1);
     }
     for (const [targetId, count] of penaltiesByPlayer) {
@@ -520,10 +529,10 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
     throw new Error("Choisis un joueur pour chaque pénalité.");
   }
   const penaltyTargets = rawPenaltyTargets as string[];
-  if (penaltyTargets.length !== penaltyCount) {
+  if (penaltyTargets.length > 0 && penaltyTargets.length !== penaltyCount) {
     throw new Error(`Cette lettre inflige ${penaltyCount} pioche(s) aux adversaires.`);
   }
-  if (penaltyCount > 0) {
+  if (penaltyCount > 0 && penaltyTargets.length > 0) {
     const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
     if (penaltyTargets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
       throw new Error("Choisis uniquement des adversaires de cette partie.");
@@ -582,6 +591,25 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       votes: {},
     },
     vote_deadline: new Date(Date.now() + (game.vote_seconds ?? 8) * 1000).toISOString(),
+  });
+}
+
+async function choosePenaltyTargets(game: Game, player: Player, body: Record<string, unknown>): Promise<Game> {
+  if (game.status !== "voting" || !game.response) throw new Error("Aucune réponse à compléter.");
+  if (game.response.player_id !== player.id) throw new Error("Seul le joueur actif choisit les cibles.");
+  const count = penaltyForLetter(game.response.letter);
+  if (count === 0) throw new Error("Cette lettre n'inflige pas de pioche.");
+  const rawTargets = body.targets ?? [];
+  if (!Array.isArray(rawTargets) || rawTargets.length !== count || rawTargets.some((targetId) => typeof targetId !== "string")) {
+    throw new Error(`Cette lettre inflige ${count} pioche(s) à distribuer.`);
+  }
+  const targets = rawTargets as string[];
+  const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
+  if (targets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
+    throw new Error("Les cibles doivent être des adversaires.");
+  }
+  return await saveGame(game.id, {
+    response: { ...game.response, penalty_targets: targets },
   });
 }
 
@@ -765,10 +793,10 @@ Deno.serve(async (request: Request) => {
     if (typeof body.game_id !== "string") throw new Error("Partie introuvable.");
     const accessibleGame = await getGame(body.game_id);
     await getMember(accessibleGame.id, userId);
+    if (action === "get_state") return respond(await gameState(accessibleGame.id, userId));
     return respond(await withGameLock(body.game_id, async () => {
       const game = await getGame(body.game_id as string);
       const player = await getMember(game.id, userId);
-      if (action === "get_state") return await gameState(game.id, userId);
 
       let updatedGame = game;
       switch (action) {
@@ -783,6 +811,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "special_targets":
           updatedGame = await chooseSpecialTarget(game, player, body);
+          break;
+        case "penalty_targets":
+          updatedGame = await choosePenaltyTargets(game, player, body);
           break;
         case "increase_capacity":
           updatedGame = await increaseCapacity(game, player);
