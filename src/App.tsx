@@ -655,25 +655,6 @@ export default function App() {
                       <div className="vote-penalty"><Shield size={15} /><span>Pioches à distribuer après validation du mot.</span></div>
                     )
                   )}
-                  {game.response.special_card && specialNeedsTarget(game.response.special_card) && (
-                    game.response.player_id === me?.id && !(game.response.special_targets ?? []).length ? (
-                      <div className="penalty-target-picker" role="group" aria-label="Cible de la carte spéciale">
-                        <p><Shield size={15} /> Ton mot est en vote. Choisis l'adversaire sur qui appliquer « {SPECIAL_LABELS[game.response.special_card]} » :</p>
-                        <div className="penalty-target-field">
-                          <span>Cible</span>
-                          <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Adversaire ciblé par la carte">
-                            <option value="">Choisir un adversaire</option>
-                            {opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}
-                          </select>
-                        </div>
-                        <div className="vote-actions">
-                          <button type="button" className="button button-special" onClick={() => void act({ action: "special_targets", targets: [targetId] })} disabled={busy || !targetId}><ArrowRight size={15} /> Appliquer « {SPECIAL_LABELS[game.response.special_card]} »</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="vote-penalty"><Swords size={15} /><span>Carte spéciale : {SPECIAL_LABELS[game.response.special_card]}{(game.response.special_targets ?? []).length > 0 ? ` sur ${formatPenaltyTargets(game.response.special_targets ?? [], players)}` : " (cible à choisir)"}</span></div>
-                    )
-                  )}
                   {eligibleToVote ? (
                     <div className="vote-actions">
                       <button className="button button-vote-yes" onClick={() => void castVote(true)} disabled={busy}><Check size={17} /> Valider</button>
@@ -712,7 +693,6 @@ export default function App() {
                       word,
                       letter: selectedLetter ?? null,
                       extra_discard: extraDiscard || null,
-                      special_card: selectedCard && specialNeedsTarget(selectedCard) ? selectedCard : undefined,
                     });
                   }}>
                     <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
@@ -743,7 +723,8 @@ export default function App() {
                       {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
                         <div className="special-play-row">
                           {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
-                          {specialNeedsTarget(selectedCard) && <span className="special-with-word">Choisis ton mot : la cible se choisit après ta réponse.</span>}
+                          {specialNeedsTarget(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Adversaire ciblé par la carte"><option value="">Choisir un adversaire</option>{opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
+                          {specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, target_id: targetId })} disabled={busy || me?.special_blocked || !targetId}>{SPECIAL_LABELS[selectedCard]} <ArrowRight size={15} /></button>}
                           {!specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter)))}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>}
                         </div>
                       )}
