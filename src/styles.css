@@ -143,7 +143,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .special-mini { border-color: #dcd0f2; color: #795eb2; background: #f7f2ff; }
 .active-tag { margin-left: 6px; padding: 4px 5px; border-radius: 4px; color: var(--green); background: #e2efe2; font-size: 7px; font-weight: 900; letter-spacing: .05em; }
 .empty-players { padding: 20px 8px; color: #8b8981; font-size: 12px; text-align: center; }
-.lobby-start { width: 100%; margin-top: 24px; }
+.lobby-host-actions { display: flex; flex-direction: column; gap: 9px; width: 100%; margin-top: 24px; }
+.lobby-start { width: 100%; }
+.lobby-close { width: 100%; min-height: 38px; font-size: 11px; }
 .waiting-host { margin-top: 25px; display: flex; align-items: center; justify-content: center; gap: 8px; color: #77756e; font-size: 11px; }
 .lobby-rules { margin-top: 20px; display: flex; align-items: flex-start; gap: 8px; color: #88867f; font-size: 10px; }
 .lobby-rules svg { flex: 0 0 auto; color: #82927d; }
@@ -284,7 +286,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .lobby-heading h1 { font-size: 30px; letter-spacing: -1.5px; margin: 10px 0 6px; }
   .invite-code { margin: 18px 0 18px; padding: 14px 14px; }
   .invite-code strong { font-size: 22px; }
-  .lobby-start { margin-top: 16px; }
+  .lobby-host-actions { margin-top: 16px; }
   .theme-card { padding: 22px 18px 20px; }
   .theme-card h1 { font-size: clamp(20px, 6.4vw, 26px); margin: 8px 0 6px; }
   .turn-callout { min-height: 52px; margin: 12px 0 14px; }

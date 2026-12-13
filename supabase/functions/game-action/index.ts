@@ -23,6 +23,7 @@ const GAME_DURATION_SECONDS = 30 * 60;
 const EXTEND_SECONDS = 15 * 60;
 const TARGETING_SECONDS = 10;
 const TURN_EXTENSION_SECONDS = 10;
+const STALE_GAME_TTL_SECONDS = 24 * 60 * 60;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -51,6 +52,8 @@ type Game = {
   turns_in_theme: number;
   response: ResponseState | null;
   winner_id: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 type Player = {
@@ -374,6 +377,27 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
   const afterEffect = await finishIfWon(game);
   if (afterEffect.status === "finished") return afterEffect;
   return await advanceTurn(afterEffect, response.player_id);
+}
+
+async function expireIfStale(game: Game): Promise<Game> {
+  if (game.status === "finished") return game;
+  const reference = game.status === "lobby" ? Date.parse(game.created_at) : Date.parse(game.updated_at);
+  if (Number.isNaN(reference) || Date.now() - reference < STALE_GAME_TTL_SECONDS * 1000) return game;
+  try {
+    return await withGameLock(game.id, async () => {
+      const current = await getGame(game.id);
+      if (current.status === "finished") return current;
+      return await saveGame(current.id, { status: "finished" });
+    });
+  } catch {
+    return game;
+  }
+}
+
+async function closeRoom(game: Game, player: Player): Promise<Game> {
+  if (player.user_id !== game.host_id) throw new Error("Seul l’hôte peut fermer la salle.");
+  if (game.status === "finished") throw new Error("La salle est déjà fermée.");
+  return await saveGame(game.id, { status: "finished" });
 }
 
 async function gameState(gameId: string, userId: string): Promise<Record<string, unknown>> {
@@ -807,7 +831,10 @@ Deno.serve(async (request: Request) => {
     if (typeof body.game_id !== "string") throw new Error("Partie introuvable.");
     const accessibleGame = await getGame(body.game_id);
     await getMember(accessibleGame.id, userId);
-    if (action === "get_state") return respond(await gameState(accessibleGame.id, userId));
+    if (action === "get_state") {
+      const freshGame = await expireIfStale(accessibleGame);
+      return respond(await gameState(freshGame.id, userId));
+    }
     return respond(await withGameLock(body.game_id, async () => {
       const game = await getGame(body.game_id as string);
       const player = await getMember(game.id, userId);
@@ -860,6 +887,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "pass_turn":
           updatedGame = await passTurn(game, player);
+          break;
+        case "close_room":
+          updatedGame = await closeRoom(game, player);
           break;
         default:
           throw new Error("Action inconnue.");
