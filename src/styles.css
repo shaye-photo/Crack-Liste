@@ -292,6 +292,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .winner-cup { width: 52px; height: 52px; }
 }
 .special-with-word { color: #8d6eb9; font-size: 9px; }
+.time-pill { color: #8d6eb9; display: inline-flex; align-items: center; gap: 4px; }
 
 @media (max-width: 460px) {
   .topbar, .game-topbar { padding-right: 5.5vw; padding-left: 5.5vw; }

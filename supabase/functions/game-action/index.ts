@@ -19,6 +19,9 @@ import {
   type SpecialCard,
 } from "../_shared/game-rules.ts";
 
+const GAME_DURATION_SECONDS = 30 * 60;
+const EXTEND_SECONDS = 15 * 60;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -41,6 +44,7 @@ type Game = {
   max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
+  ends_at: string | null;
   turn_number: number;
   turns_in_theme: number;
   response: ResponseState | null;
@@ -494,6 +498,7 @@ async function startGame(game: Game, caller: Player): Promise<Game> {
     turns_in_theme: 0,
     direction: 1,
     turn_deadline: new Date(Date.now() + game.turn_seconds * 1000).toISOString(),
+    ends_at: new Date(Date.now() + GAME_DURATION_SECONDS * 1000).toISOString(),
   });
 }
 
@@ -685,8 +690,33 @@ async function playSpecial(game: Game, player: Player, body: Record<string, unkn
   return await advanceTurn(afterEffect, player.id);
 }
 
+async function finishByTime(game: Game): Promise<Game> {
+  const players = await getPlayers(game.id);
+  const ranked = [...players].sort((a, b) => a.letter_count - b.letter_count || a.seat - b.seat);
+  const winner = ranked[0] ?? null;
+  return await saveGame(game.id, {
+    status: "finished",
+    winner_id: winner ? winner.id : null,
+    current_player_id: null,
+    turn_deadline: null,
+    vote_deadline: null,
+  });
+}
+
+async function extendGame(game: Game, player: Player): Promise<Game> {
+  if (game.status !== "playing" && game.status !== "voting") throw new Error("La partie n'est pas en cours.");
+  if (game.host_id !== player.user_id) throw new Error("Seul l'hôte peut prolonger la partie.");
+  const base = Math.max(Date.now(), game.ends_at ? Date.parse(game.ends_at) : 0);
+  return await saveGame(game.id, {
+    ends_at: new Date(base + EXTEND_SECONDS * 1000).toISOString(),
+  });
+}
+
 async function timeoutTurn(game: Game): Promise<Game> {
   const now = Date.now();
+  if (game.ends_at && now >= Date.parse(game.ends_at)) {
+    return await finishByTime(game);
+  }
   if (game.status === "voting") {
     if (!game.vote_deadline || now < Date.parse(game.vote_deadline)) {
       throw new Error("Le vote est toujours en cours.");
@@ -776,6 +806,9 @@ Deno.serve(async (request: Request) => {
         }
         case "timeout":
           updatedGame = await timeoutTurn(game);
+          break;
+        case "extend_time":
+          updatedGame = await extendGame(game, player);
           break;
         case "pass_turn":
           updatedGame = await passTurn(game, player);

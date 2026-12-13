@@ -52,6 +52,7 @@ type Game = {
   max_players: number;
   turn_deadline: string | null;
   vote_deadline: string | null;
+  ends_at: string | null;
   turn_number: number;
   response: GameResponse | null;
   winner_id: string | null;
@@ -125,6 +126,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [musicOn, setMusicOn] = useState(musicPref);
+  const [gameLeft, setGameLeft] = useState(0);
   const timeoutSent = useRef(false);
   const prevStatus = useRef<GameStatus | null>(null);
   const prevCurrent = useRef<string | null>(null);
@@ -282,9 +284,13 @@ export default function App() {
   });
   const actionPanelRef = useRef<HTMLDivElement | null>(null);
 
-  const deadline = state?.game.status === "voting"
+  const turnDeadline = state?.game.status === "voting"
     ? state.game.vote_deadline
     : state?.game.turn_deadline;
+  const endDeadline = state?.game.ends_at ?? null;
+  const deadline = turnDeadline && endDeadline
+    ? (Date.parse(turnDeadline) < Date.parse(endDeadline) ? turnDeadline : endDeadline)
+    : (turnDeadline ?? endDeadline);
   useEffect(() => {
     if (!deadline) {
       setSecondsLeft(0);
@@ -306,6 +312,17 @@ export default function App() {
     const timer = window.setInterval(updateClock, 250);
     return () => window.clearInterval(timer);
   }, [deadline, invoke, state?.game.id, state?.game.status]);
+
+  useEffect(() => {
+    if (!endDeadline || state?.game.status === "finished" || state?.game.status === "lobby") {
+      setGameLeft(0);
+      return;
+    }
+    const update = () => setGameLeft(Math.max(0, Math.ceil((Date.parse(endDeadline) - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [endDeadline, state?.game.status]);
 
   async function createRoom() {
     setStatusMessage("");
@@ -488,6 +505,10 @@ export default function App() {
       <header className="topbar game-topbar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
         <div className="room-pill"><span className="online-dot" /> SALLE <strong>{game.code}</strong></div>
+        {gameLeft > 0 && <div className="room-pill time-pill" title="Temps de jeu restant"><Clock3 size={13} /> {Math.floor(gameLeft / 60)}:{String(gameLeft % 60).padStart(2, "0")}</div>}
+        {gameLeft > 0 && game.status !== "finished" && me?.user_id === game.host_id && (
+          <button className="icon-button" onClick={() => void act({ action: "extend_time" })} disabled={busy} title="Prolonger la partie de 15 minutes" aria-label="Prolonger la partie"><Plus size={17} /></button>
+        )}
         <button className={`icon-button media-toggle ${musicOn ? "media-on" : ""}`} onClick={() => { const next = !musicOn; setMusicOn(next); setMusic(next); }} title={musicOn ? "Couper la musique d'ambiance" : "Activer la musique d'ambiance"} aria-label="Musique d'ambiance">{musicOn ? <Music size={17} /> : <VolumeX size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro (salle audio)" : "Activer la salle audio — tout le monde peut se parler"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
