@@ -19,6 +19,18 @@ let schedulerTimer: number | null = null;
 let nextChordTime = 0;
 let chordIndex = 0;
 let ducked = false;
+let musicWanted = false;
+let listenersBound = false;
+
+function bindLifecycle(): void {
+  if (listenersBound) return;
+  listenersBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !ctx) return;
+    if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+    if (musicWanted && schedulerTimer !== null) nextChordTime = ctx.currentTime + 0.1;
+  });
+}
 
 export function musicPref(): boolean {
   return localStorage.getItem(MUSIC_KEY) === "on";
@@ -31,6 +43,7 @@ export function unlockAudio(): void {
 
 function getCtx(): AudioContext {
   if (!ctx) {
+    bindLifecycle();
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const context = new Ctor();
     musicBus = context.createGain();
@@ -78,6 +91,7 @@ function scheduleChord(time: number): void {
 
 function tick(): void {
   const context = getCtx();
+  if (nextChordTime < context.currentTime - CHORD_SECONDS) nextChordTime = context.currentTime + 0.1;
   const horizon = context.currentTime + 1.2;
   while (nextChordTime < horizon) {
     scheduleChord(Math.max(nextChordTime, context.currentTime + 0.05));
@@ -87,6 +101,7 @@ function tick(): void {
 
 export function setMusic(on: boolean): void {
   localStorage.setItem(MUSIC_KEY, on ? "on" : "off");
+  musicWanted = on;
   const context = getCtx();
   unlockAudio();
   if (on && schedulerTimer === null) {
