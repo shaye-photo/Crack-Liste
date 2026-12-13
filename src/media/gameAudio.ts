@@ -1,0 +1,150 @@
+type EffectName = "turn" | "vote" | "special" | "victory";
+
+const MUSIC_KEY = "crack-liste-music";
+const MUSIC_LEVEL = 0.055;
+const DUCK_LEVEL = 0.012;
+const FX_LEVEL = 0.16;
+const CHORD_SECONDS = 3.6;
+const CHORDS: number[][] = [
+  [220.0, 261.63, 329.63],
+  [174.61, 220.0, 261.63],
+  [261.63, 329.63, 392.0],
+  [196.0, 246.94, 293.66],
+];
+
+let ctx: AudioContext | null = null;
+let musicBus: GainNode | null = null;
+let fxBus: GainNode | null = null;
+let schedulerTimer: number | null = null;
+let nextChordTime = 0;
+let chordIndex = 0;
+let ducked = false;
+
+export function musicPref(): boolean {
+  return localStorage.getItem(MUSIC_KEY) === "on";
+}
+
+export function unlockAudio(): void {
+  const context = getCtx();
+  if (context.state === "suspended") void context.resume().catch(() => undefined);
+}
+
+function getCtx(): AudioContext {
+  if (!ctx) {
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const context = new Ctor();
+    musicBus = context.createGain();
+    musicBus.gain.value = 0;
+    musicBus.connect(context.destination);
+    fxBus = context.createGain();
+    fxBus.gain.value = FX_LEVEL;
+    fxBus.connect(context.destination);
+    ctx = context;
+  }
+  return ctx;
+}
+
+function scheduleChord(time: number): void {
+  const context = getCtx();
+  const bus = musicBus;
+  if (!bus) return;
+  const chord = CHORDS[chordIndex % CHORDS.length];
+  chordIndex += 1;
+  chord.forEach((freq, index) => {
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = "sine";
+    osc.frequency.value = index === 0 ? freq / 2 : freq;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(index === 0 ? 0.5 : 0.3, time + 1.4);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + CHORD_SECONDS);
+    osc.connect(gain);
+    gain.connect(bus);
+    osc.start(time);
+    osc.stop(time + CHORD_SECONDS + 0.1);
+  });
+  const sparkle = context.createOscillator();
+  const sparkleGain = context.createGain();
+  sparkle.type = "triangle";
+  sparkle.frequency.value = chord[2] * 2;
+  sparkleGain.gain.setValueAtTime(0.0001, time + CHORD_SECONDS * 0.5);
+  sparkleGain.gain.linearRampToValueAtTime(0.08, time + CHORD_SECONDS * 0.6);
+  sparkleGain.gain.exponentialRampToValueAtTime(0.0001, time + CHORD_SECONDS * 0.95);
+  sparkle.connect(sparkleGain);
+  sparkleGain.connect(bus);
+  sparkle.start(time + CHORD_SECONDS * 0.5);
+  sparkle.stop(time + CHORD_SECONDS);
+}
+
+function tick(): void {
+  const context = getCtx();
+  const horizon = context.currentTime + 1.2;
+  while (nextChordTime < horizon) {
+    scheduleChord(Math.max(nextChordTime, context.currentTime + 0.05));
+    nextChordTime += CHORD_SECONDS;
+  }
+}
+
+export function setMusic(on: boolean): void {
+  localStorage.setItem(MUSIC_KEY, on ? "on" : "off");
+  const context = getCtx();
+  unlockAudio();
+  if (on && schedulerTimer === null) {
+    nextChordTime = context.currentTime + 0.1;
+    chordIndex = 0;
+    tick();
+    schedulerTimer = window.setInterval(tick, 600);
+  }
+  if (!on && schedulerTimer !== null) {
+    window.clearInterval(schedulerTimer);
+    schedulerTimer = null;
+  }
+  if (musicBus) {
+    const target = on ? (ducked ? DUCK_LEVEL : MUSIC_LEVEL) : 0.0001;
+    musicBus.gain.cancelScheduledValues(context.currentTime);
+    musicBus.gain.setTargetAtTime(target, context.currentTime, 0.8);
+  }
+}
+
+export function duckMusic(on: boolean): void {
+  ducked = on;
+  if (musicBus && ctx && schedulerTimer !== null) {
+    musicBus.gain.setTargetAtTime(on ? DUCK_LEVEL : MUSIC_LEVEL, ctx.currentTime, 0.5);
+  }
+}
+
+function note(freq: number, start: number, duration: number, level = 1): void {
+  const context = getCtx();
+  const bus = fxBus;
+  if (!bus) return;
+  const osc = context.createOscillator();
+  const gain = context.createGain();
+  osc.type = "triangle";
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(level, start + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+  osc.connect(gain);
+  gain.connect(bus);
+  osc.start(start);
+  osc.stop(start + duration + 0.05);
+}
+
+export function playEffect(name: EffectName): void {
+  const context = getCtx();
+  if (context.state === "suspended") void context.resume().catch(() => undefined);
+  const start = context.currentTime + 0.02;
+  if (name === "turn") {
+    note(659.25, start, 0.3);
+    note(880.0, start + 0.12, 0.4);
+  } else if (name === "vote") {
+    note(523.25, start, 0.22);
+    note(783.99, start + 0.1, 0.32);
+  } else if (name === "special") {
+    note(783.99, start, 0.18);
+    note(987.77, start + 0.08, 0.18);
+    note(1174.66, start + 0.16, 0.3);
+  } else if (name === "victory") {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, index) => note(freq, start + index * 0.13, 0.55));
+  }
+}

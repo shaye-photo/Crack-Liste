@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
   CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Headphones,
-  Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Plus,
+  Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Music, Plus,
   RefreshCw, RotateCcw, Send, Shield, SkipForward, Sparkles, Swords, Trophy,
-  Users, X,
+  Users, VolumeX, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { duckMusic, musicPref, playEffect, setMusic, unlockAudio } from "./media/gameAudio";
 import { useTurnMedia } from "./media/useTurnMedia";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
@@ -123,7 +124,32 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [musicOn, setMusicOn] = useState(musicPref);
   const timeoutSent = useRef(false);
+  const prevStatus = useRef<GameStatus | null>(null);
+  const prevCurrent = useRef<string | null>(null);
+  const prevSpecials = useRef(-1);
+
+  useEffect(() => {
+    const handler = () => {
+      unlockAudio();
+      if (musicPref()) setMusic(true);
+    };
+    window.addEventListener("pointerdown", handler, { once: true });
+    return () => window.removeEventListener("pointerdown", handler);
+  }, []);
+
+  useEffect(() => {
+    if (!state) return;
+    const status = state.game.status;
+    if (prevStatus.current === "voting" && status === "playing") playEffect("vote");
+    if (status === "finished" && prevStatus.current && prevStatus.current !== "finished") playEffect("victory");
+    if (status === "playing" && prevStatus.current && state.game.current_player_id === state.player.id && prevCurrent.current !== state.player.id) playEffect("turn");
+    if (prevSpecials.current >= 0 && state.hand.specials.length > prevSpecials.current) playEffect("special");
+    prevStatus.current = status;
+    prevCurrent.current = state.game.current_player_id;
+    prevSpecials.current = state.hand.specials.length;
+  }, [state]);
 
   const updateState = useCallback((data: GameState) => {
     setState(data);
@@ -237,6 +263,10 @@ export default function App() {
   }, [state?.game.id]);
 
   const [mediaOn, setMediaOn] = useState(false);
+
+  useEffect(() => {
+    duckMusic(mediaOn);
+  }, [mediaOn]);
   const media = useTurnMedia({
     channel: mediaChannel,
     myPlayerId: state?.player?.id ?? null,
@@ -450,6 +480,7 @@ export default function App() {
       <header className="topbar game-topbar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
         <div className="room-pill"><span className="online-dot" /> SALLE <strong>{game.code}</strong></div>
+        <button className={`icon-button media-toggle ${musicOn ? "media-on" : ""}`} onClick={() => { const next = !musicOn; setMusicOn(next); setMusic(next); }} title={musicOn ? "Couper la musique d'ambiance" : "Activer la musique d'ambiance"} aria-label="Musique d'ambiance">{musicOn ? <Music size={17} /> : <VolumeX size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro (salle audio)" : "Activer la salle audio — tout le monde peut se parler"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
