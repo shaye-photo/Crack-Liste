@@ -253,6 +253,14 @@ export default function App() {
     return () => { void supabase?.removeChannel(channel); };
   }, [refresh, state?.game.id, userId]);
 
+  useEffect(() => {
+    if (!state?.game.id || state.game.status === "finished") return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [refresh, state?.game.id, state?.game.status]);
+
   const [mediaChannel, setMediaChannel] = useState<RealtimeChannel | null>(null);
   useEffect(() => {
     if (!supabase || !state?.game.id) return;
