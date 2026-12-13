@@ -1,9 +1,17 @@
 type EffectName = "turn" | "vote" | "special" | "victory";
 
 export type MusicSource = "off" | "synth" | "radio";
+export type RadioStationId = "fip" | "fip-jazz" | "fip-groove" | "fip-electro" | "fip-reggae";
 
 const MUSIC_KEY = "crack-liste-music";
-const RADIO_URL = "https://ice1.somafm.com/groovesalad-128-mp3";
+const RADIO_KEY = "crack-liste-radio-station";
+export const RADIO_STATIONS: { id: RadioStationId; name: string; url: string }[] = [
+  { id: "fip", name: "FIP", url: "https://icecast.radiofrance.fr/fip-midfi.mp3" },
+  { id: "fip-jazz", name: "FIP Jazz", url: "https://icecast.radiofrance.fr/fipjazz-midfi.mp3" },
+  { id: "fip-groove", name: "FIP Groove", url: "https://icecast.radiofrance.fr/fipgroove-midfi.mp3" },
+  { id: "fip-electro", name: "FIP Electro", url: "https://icecast.radiofrance.fr/fipelectro-midfi.mp3" },
+  { id: "fip-reggae", name: "FIP Reggae", url: "https://icecast.radiofrance.fr/fipreggae-midfi.mp3" },
+];
 const RADIO_DUCK_LEVEL = 0.2;
 const MUSIC_LEVEL = 0.22;
 const DUCK_LEVEL = 0.06;
@@ -46,13 +54,34 @@ export function musicSourcePref(): MusicSource {
   return value === "synth" || value === "radio" ? value : value === "on" ? "synth" : "off";
 }
 
+function currentStation(): { id: RadioStationId; name: string; url: string } {
+  const id = radioStationPref();
+  return RADIO_STATIONS.find((station) => station.id === id) ?? RADIO_STATIONS[0];
+}
+
+export function radioStationPref(): RadioStationId {
+  const value = localStorage.getItem(RADIO_KEY);
+  return RADIO_STATIONS.some((station) => station.id === value) ? (value as RadioStationId) : "fip";
+}
+
+export function setRadioStation(id: RadioStationId): void {
+  localStorage.setItem(RADIO_KEY, id);
+  if (musicSourcePref() === "radio") startRadio();
+}
+
 function startRadio(): void {
   if (!radioEl) {
     radioEl = new Audio();
     radioEl.crossOrigin = "anonymous";
-    radioEl.src = RADIO_URL;
     radioEl.preload = "auto";
+    radioEl.addEventListener("error", () => {
+      if (!radioEl || musicSourcePref() !== "radio") return;
+      radioEl.src = `${RADIO_STATIONS[0].url}?r=${Date.now()}`;
+      void radioEl.play().catch(() => undefined);
+    });
   }
+  const station = currentStation();
+  if (!radioEl.src.includes(station.url)) radioEl.src = station.url;
   if (!radioSource) {
     const context = getCtx();
     radioSource = context.createMediaElementSource(radioEl);
