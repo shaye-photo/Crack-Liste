@@ -649,9 +649,6 @@ async function playSpecial(game: Game, player: Player, body: Record<string, unkn
   if (!(game.enabled_specials ?? SPECIAL_CARDS).includes(card)) {
     throw new Error("Cette carte est désactivée dans cette partie.");
   }
-  if (specialNeedsTarget(card)) {
-    throw new Error("Choisis ton mot d'abord : cette carte s'applique après ta réponse.");
-  }
   const cardIndex = hand.specials.indexOf(card);
   if (cardIndex < 0) throw new Error("Tu ne possèdes pas cette carte.");
   if (card === "joker") {
