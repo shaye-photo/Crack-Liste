@@ -87,8 +87,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .score-name { color: #46443e; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .score-name small { margin-left: 5px; padding: 2px 4px; border-radius: 4px; color: #6b7165; background: #ecece7; font-size: 7px; letter-spacing: .08em; }
 .score-counts { display: inline-flex; align-items: center; }
-.audio-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 13px; border: 1px solid #dbe7db; border-radius: 10px; color: #3f6a4f; background: #f0f7f0; font-size: 11px; font-weight: 600; }
+.audio-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 13px; border: 1px solid #dbe7db; border-radius: 10px; color: #3f6a4f; background: #f0f7f0; font-size: 11px; font-weight: 600; }
 .audio-bar.audio-error { border-color: #edc9c1; color: #9e493c; background: #fff6f3; }
+.audio-bar > span { flex: 1; }
+.audio-enable { min-height: 36px; padding: 0 11px; flex: 0 0 auto; border: 1px solid #b9cbb9; border-radius: 7px; color: #315d3f; background: white; font-size: 11px; font-weight: 800; }
 .media-toggle.media-on { color: #b8442c; border-color: #b8442c; }
 .setup-card { width: min(500px, 100%); padding: 42px; border: 1px solid var(--line); border-radius: 19px; background: white; box-shadow: 0 20px 60px #322c1e0e; }
 .setup-card .brand-mark { margin-bottom: 28px; }

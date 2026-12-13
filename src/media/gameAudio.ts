@@ -25,6 +25,8 @@ let chordIndex = 0;
 let ducked = false;
 let listenersBound = false;
 let radioEl: HTMLAudioElement | null = null;
+let radioSource: MediaElementAudioSourceNode | null = null;
+let streamDestination: MediaStreamAudioDestinationNode | null = null;
 
 function bindLifecycle(): void {
   if (listenersBound) return;
@@ -46,8 +48,16 @@ export function musicSourcePref(): MusicSource {
 
 function startRadio(): void {
   if (!radioEl) {
-    radioEl = new Audio(RADIO_URL);
+    radioEl = new Audio();
+    radioEl.crossOrigin = "anonymous";
+    radioEl.src = RADIO_URL;
     radioEl.preload = "auto";
+  }
+  if (!radioSource) {
+    const context = getCtx();
+    radioSource = context.createMediaElementSource(radioEl);
+    radioSource.connect(context.destination);
+    if (streamDestination) radioSource.connect(streamDestination);
   }
   radioEl.volume = ducked ? RADIO_DUCK_LEVEL : 1;
   void radioEl.play().catch(() => undefined);
@@ -84,9 +94,28 @@ function getCtx(): AudioContext {
     fxBus = context.createGain();
     fxBus.gain.value = FX_LEVEL;
     fxBus.connect(context.destination);
+    streamDestination = context.createMediaStreamDestination();
+    musicBus.connect(streamDestination);
+    fxBus.connect(streamDestination);
     ctx = context;
   }
   return ctx;
+}
+
+export async function createOutgoingAudioStream(microphone: MediaStream): Promise<{
+  stream: MediaStream;
+  disconnectMicrophone: () => void;
+}> {
+  const context = getCtx();
+  if (context.state === "suspended") await context.resume();
+  const destination = streamDestination;
+  if (!destination) throw new Error("La sortie audio de la partie n’est pas disponible.");
+  const microphoneSource = context.createMediaStreamSource(microphone);
+  microphoneSource.connect(destination);
+  return {
+    stream: new MediaStream([destination.stream.getAudioTracks()[0]]),
+    disconnectMicrophone: () => microphoneSource.disconnect(),
+  };
 }
 
 function scheduleChord(time: number): void {

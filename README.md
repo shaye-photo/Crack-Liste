@@ -14,6 +14,7 @@ Crack Liste is a French, browser-based multiplayer word game. Create a room, inv
 - Difficult letters can make opponents draw extra cards when the answer is approved: K/Q = 1, W/Y = 2, X/Z = 3. The active player chooses who draws each card and can assign multiple cards to the same opponent.
 - Joker (including a pass that avoids a penalty), exchange, forced draw, pass, double discard, steal, reverse, and block cards.
 - Realtime room updates and row-level protection so players can only read their own hand.
+- Optional peer-to-peer audio shares each player's microphone and game audio (synthesized sounds and radio); both players enable the audio button, and iPhone Safari may require tapping “Activer le son”.
 
 Words are checked for length and starting letter; whether a word belongs to the theme is decided by the players' vote. Dictionary/AI checks and community-created themes are not part of this first version.
 If a player has no letters left but still holds an Exchange or Double Discard card, they can discard it without effect so the stated win condition (no letters and no special cards) cannot strand them.

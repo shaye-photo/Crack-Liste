@@ -126,6 +126,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [musicSource, setMusicSourceState] = useState<MusicSource>(musicSourcePref);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [gameLeft, setGameLeft] = useState(0);
   const timeoutSent = useRef(false);
   const prevStatus = useRef<GameStatus | null>(null);
@@ -135,16 +136,24 @@ export default function App() {
 
   const remoteAudioRefs = useRef(new Map<string, HTMLAudioElement>());
 
+  const playRemoteAudio = useCallback(() => {
+    remoteAudioRefs.current.forEach((element) => {
+      void element.play()
+        .then(() => setAudioPlaybackBlocked(false))
+        .catch(() => setAudioPlaybackBlocked(true));
+    });
+  }, []);
+
   useEffect(() => {
     const handler = () => {
       unlockAudio();
       const source = musicSourcePref();
       if (source !== "off") setMusicSource(source);
-      remoteAudioRefs.current.forEach((element) => { void element.play().catch(() => undefined); });
+      playRemoteAudio();
     };
     window.addEventListener("pointerdown", handler);
     return () => window.removeEventListener("pointerdown", handler);
-  }, []);
+  }, [playRemoteAudio]);
 
   useEffect(() => {
     if (!state) return;
@@ -272,10 +281,16 @@ export default function App() {
   const [mediaChannel, setMediaChannel] = useState<RealtimeChannel | null>(null);
   useEffect(() => {
     if (!supabase || !state?.game.id) return;
+    let active = true;
     const media = supabase.channel(`game-media-${state.game.id}`);
-    media.subscribe();
-    setMediaChannel(media);
-    return () => { void supabase?.removeChannel(media); setMediaChannel(null); };
+    media.subscribe((status) => {
+      if (active && status === "SUBSCRIBED") setMediaChannel(media);
+    });
+    return () => {
+      active = false;
+      void supabase?.removeChannel(media);
+      setMediaChannel((current) => current === media ? null : current);
+    };
   }, [state?.game.id]);
 
   const [mediaOn, setMediaOn] = useState(false);
@@ -288,6 +303,10 @@ export default function App() {
     myPlayerId: state?.player?.id ?? null,
     enabled: mediaOn && Boolean(state?.game.id),
   });
+  const remoteAudioCount = Object.keys(media.remoteStreams).length;
+  useEffect(() => {
+    if (remoteAudioCount === 0) setAudioPlaybackBlocked(false);
+  }, [remoteAudioCount]);
   const actionPanelRef = useRef<HTMLDivElement | null>(null);
 
   const turnDeadline = state?.game.status === "voting"
@@ -529,7 +548,7 @@ export default function App() {
           setMusicSourceState(next);
           setMusicSource(next);
         }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio chill" : "Musique : radio chill (SomaFM) — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
-        <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro (salle audio)" : "Activer la salle audio — tout le monde peut se parler"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
+        <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro et les effets sonores partagés" : "Activer le micro et partager les effets sonores du jeu"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
 
@@ -540,12 +559,14 @@ export default function App() {
               if (element) {
                 element.setAttribute("playsinline", "");
                 element.srcObject = stream;
-                void element.play().catch(() => undefined);
+                void element.play()
+                  .then(() => setAudioPlaybackBlocked(false))
+                  .catch(() => setAudioPlaybackBlocked(true));
                 remoteAudioRefs.current.set(peerId, element);
               } else {
                 remoteAudioRefs.current.delete(peerId);
               }
-            }} />
+            }} onPlaying={() => setAudioPlaybackBlocked(false)} />
           ))}
           {game.status !== "lobby" && (
             <div className="score-strip">
@@ -561,10 +582,17 @@ export default function App() {
               ))}
             </div>
           )}
-          {game.status !== "lobby" && (mediaOn || media.error) && (
+          {(mediaOn || media.error || remoteAudioCount > 0) && (
             <div className={`audio-bar ${media.error ? "audio-error" : ""}`}>
               {media.error ? <MicOff size={14} /> : <Headphones size={14} />}
-              <span>{media.error ?? "Salle audio activée — tout le monde peut se parler."}</span>
+              <span>{media.error ?? (audioPlaybackBlocked
+                ? "Safari a bloqué l’audio entrant. Active le son avec ce bouton."
+                : remoteAudioCount > 0
+                  ? `Audio connecté avec ${remoteAudioCount} joueur(s).`
+                  : "Audio activé, en attente d’un joueur. Active aussi la salle audio sur le Mac.")}</span>
+              {audioPlaybackBlocked && remoteAudioCount > 0 && (
+                <button type="button" className="audio-enable" onClick={playRemoteAudio}>Activer le son</button>
+              )}
             </div>
           )}
           {game.status === "lobby" ? (

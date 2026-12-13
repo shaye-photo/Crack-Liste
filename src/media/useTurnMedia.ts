@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import { createOutgoingAudioStream } from "./gameAudio";
 
 type Signal = {
   type: "stream-start" | "stream-end" | "request" | "offer" | "answer" | "ice";
@@ -29,42 +30,43 @@ export type TurnMedia = {
 };
 
 /**
- * Salle audio pair-à-pair en mesh : chaque joueur qui active son micro
- * diffuse son flux, et tous les participants connectés s'entendent
- * simultanément. La signalisation passe par le canal Supabase Realtime.
+ * P2P audio mesh. Microphone and in-game Web Audio are mixed into each peer's
+ * outgoing track; Supabase Realtime carries signaling only.
  */
 export function useTurnMedia({ channel, myPlayerId, enabled }: TurnMediaArgs): TurnMedia {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [error, setError] = useState<string | null>(null);
-  const outPeers = useRef(new Map<string, RTCPeerConnection>());
-  const inPeers = useRef(new Map<string, RTCPeerConnection>());
+  const peers = useRef(new Map<string, RTCPeerConnection>());
+  const remotePublishing = useRef(new Set<string>());
   const localRef = useRef<MediaStream | null>(null);
+  const microphoneRef = useRef<MediaStream | null>(null);
+  const disconnectMicrophoneRef = useRef<(() => void) | null>(null);
+  const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const enabledRef = useRef(false);
   const signalHandlerRef = useRef<(signal: Signal) => void>(() => {});
 
   const send = useCallback((signal: Signal) => {
-    void channel?.send({ type: "broadcast", event: "media", payload: signal });
+    if (!channel) {
+      setError("Le canal audio n’est pas encore connecté. Réessaie dans un instant.");
+      return;
+    }
+    void channel.send({ type: "broadcast", event: "media", payload: signal })
+      .then((status) => {
+        if (status !== "ok") setError("La signalisation audio a échoué. Vérifie ta connexion internet.");
+      })
+      .catch(() => setError("La signalisation audio a échoué. Vérifie ta connexion internet."));
   }, [channel]);
 
-  const closeOut = useCallback((peerId: string) => {
-    const peer = outPeers.current.get(peerId);
+  const closePeer = useCallback((peerId: string) => {
+    const peer = peers.current.get(peerId);
     if (peer) {
       peer.ontrack = null;
       peer.onicecandidate = null;
       peer.close();
-      outPeers.current.delete(peerId);
+      peers.current.delete(peerId);
     }
-  }, []);
-
-  const closeIn = useCallback((peerId: string) => {
-    const peer = inPeers.current.get(peerId);
-    if (peer) {
-      peer.ontrack = null;
-      peer.onicecandidate = null;
-      peer.close();
-      inPeers.current.delete(peerId);
-    }
+    pendingIceRef.current.delete(peerId);
     setRemoteStreams((current) => {
       if (!(peerId in current)) return current;
       const next = { ...current };
@@ -73,35 +75,109 @@ export function useTurnMedia({ channel, myPlayerId, enabled }: TurnMediaArgs): T
     });
   }, []);
 
+  const openPeer = useCallback((peerId: string) => {
+    const peer = createPeer();
+    peers.current.set(peerId, peer);
+    peer.ontrack = (event) => {
+      const remote = event.streams[0];
+      if (remote) setRemoteStreams((current) => ({ ...current, [peerId]: remote }));
+    };
+    peer.onicecandidate = (event) => {
+      if (event.candidate) {
+        send({ type: "ice", from: myPlayerId ?? "", to: peerId, payload: event.candidate.toJSON() });
+      }
+    };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === "failed") {
+        setError("Connexion audio impossible. Le réseau peut nécessiter un relais TURN; essaie aussi sans VPN.");
+      } else if (peer.connectionState === "connected") {
+        setError(null);
+      }
+    };
+    return peer;
+  }, [myPlayerId, send]);
+
+  const flushPendingIce = useCallback(async (peerId: string, peer: RTCPeerConnection) => {
+    const pending = pendingIceRef.current.get(peerId) ?? [];
+    pendingIceRef.current.delete(peerId);
+    for (const candidate of pending) {
+      await peer.addIceCandidate(new RTCIceCandidate(candidate));
+    }
+  }, []);
+
+  const startOffer = useCallback(async (peerId: string) => {
+    const stream = localRef.current;
+    if (!stream || !enabledRef.current || !myPlayerId || myPlayerId >= peerId) return;
+    const existing = peers.current.get(peerId);
+    if (existing && existing.connectionState !== "failed" && existing.connectionState !== "closed") return;
+    if (existing) closePeer(peerId);
+
+    const peer = openPeer(peerId);
+    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    try {
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      send({ type: "offer", from: myPlayerId, to: peerId, payload: offer });
+    } catch {
+      closePeer(peerId);
+      setError("Impossible de démarrer la connexion audio avec un joueur.");
+    }
+  }, [closePeer, myPlayerId, openPeer, send]);
+
   const stopPublishing = useCallback((broadcast = true) => {
     if (broadcast) send({ type: "stream-end", from: myPlayerId ?? "" });
-    for (const peerId of [...outPeers.current.keys()]) closeOut(peerId);
-    localRef.current?.getTracks().forEach((track) => track.stop());
+    for (const peerId of [...peers.current.keys()]) closePeer(peerId);
+    microphoneRef.current?.getTracks().forEach((track) => track.stop());
+    microphoneRef.current = null;
+    disconnectMicrophoneRef.current?.();
+    disconnectMicrophoneRef.current = null;
     localRef.current = null;
     setLocalStream(null);
-  }, [closeOut, myPlayerId, send]);
+  }, [closePeer, myPlayerId, send]);
 
   const startPublishing = useCallback(async () => {
-    if (localRef.current) return;
+    if (localRef.current) {
+      setError(null);
+      send({ type: "stream-start", from: myPlayerId ?? "" });
+      for (const peerId of remotePublishing.current) {
+        if (myPlayerId && myPlayerId < peerId) void startOffer(peerId);
+        else send({ type: "request", from: myPlayerId ?? "", to: peerId });
+      }
+      return;
+    }
+    let microphone: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      microphone = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       if (!enabledRef.current) {
-        stream.getTracks().forEach((track) => track.stop());
+        microphone.getTracks().forEach((track) => track.stop());
         return;
       }
+      const { stream, disconnectMicrophone } = await createOutgoingAudioStream(microphone);
+      if (!enabledRef.current) {
+        disconnectMicrophone();
+        microphone.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      microphoneRef.current = microphone;
+      disconnectMicrophoneRef.current = disconnectMicrophone;
       localRef.current = stream;
       setLocalStream(stream);
       setError(null);
       send({ type: "stream-start", from: myPlayerId ?? "" });
+      for (const peerId of remotePublishing.current) {
+        if (myPlayerId && myPlayerId < peerId) void startOffer(peerId);
+        else send({ type: "request", from: myPlayerId ?? "", to: peerId });
+      }
     } catch (mediaError) {
+      microphone?.getTracks().forEach((track) => track.stop());
       const name = mediaError instanceof DOMException ? mediaError.name : "";
       setError(name === "NotAllowedError"
-        ? "Accès micro refusé — autorisez-le dans votre navigateur pour rejoindre la salle audio."
-        : "Micro indisponible sur cet appareil.");
+        ? "Accès micro refusé — autorise-le dans les réglages du navigateur."
+        : "Micro ou sons du jeu indisponibles sur cet appareil.");
     }
-  }, [myPlayerId, send]);
+  }, [myPlayerId, send, startOffer]);
 
   useEffect(() => {
     enabledRef.current = enabled;
@@ -118,59 +194,61 @@ export function useTurnMedia({ channel, myPlayerId, enabled }: TurnMediaArgs): T
     if (signal.to && signal.to !== myPlayerId) return;
     switch (signal.type) {
       case "stream-start": {
-        if (enabledRef.current && !inPeers.current.has(signal.from)) {
-          send({ type: "request", from: myPlayerId ?? "", to: signal.from });
-        }
+        remotePublishing.current.add(signal.from);
+        if (!enabledRef.current) break;
+        if (myPlayerId && myPlayerId < signal.from) void startOffer(signal.from);
+        else send({ type: "request", from: myPlayerId ?? "", to: signal.from });
         break;
       }
       case "request": {
-        if (!localRef.current || !enabledRef.current) break;
-        closeOut(signal.from);
-        const peer = createPeer();
-        outPeers.current.set(signal.from, peer);
-        const stream = localRef.current;
-        stream.getTracks().forEach((track) => peer.addTrack(track, stream));
-        peer.onicecandidate = (event) => {
-          if (event.candidate) send({ type: "ice", from: myPlayerId ?? "", to: signal.from, payload: event.candidate.toJSON() });
-        };
-        void peer.createOffer().then(async (offer) => {
-          await peer.setLocalDescription(offer);
-          send({ type: "offer", from: myPlayerId ?? "", to: signal.from, payload: offer });
-        });
+        if (enabledRef.current && myPlayerId && myPlayerId < signal.from) {
+          void startOffer(signal.from);
+        }
         break;
       }
       case "offer": {
-        closeIn(signal.from);
-        const peer = createPeer();
-        inPeers.current.set(signal.from, peer);
-        peer.ontrack = (event) => {
-          const remote = event.streams[0];
-          if (remote) setRemoteStreams((current) => ({ ...current, [signal.from]: remote }));
-        };
-        peer.onicecandidate = (event) => {
-          if (event.candidate) send({ type: "ice", from: myPlayerId ?? "", to: signal.from, payload: event.candidate.toJSON() });
-        };
+        const stream = localRef.current;
+        if (!enabledRef.current || !stream || !myPlayerId || myPlayerId < signal.from) break;
+        if (peers.current.has(signal.from)) closePeer(signal.from);
+        const peer = openPeer(signal.from);
+        stream.getTracks().forEach((track) => peer.addTrack(track, stream));
         void peer.setRemoteDescription(new RTCSessionDescription(signal.payload as RTCSessionDescriptionInit))
           .then(async () => {
+            await flushPendingIce(signal.from, peer);
             const answer = await peer.createAnswer();
             await peer.setLocalDescription(answer);
-            send({ type: "answer", from: myPlayerId ?? "", to: signal.from, payload: answer });
+            send({ type: "answer", from: myPlayerId, to: signal.from, payload: answer });
           })
-          .catch(() => setError("Impossible d'établir la connexion audio avec un joueur."));
+          .catch(() => {
+            closePeer(signal.from);
+            setError("Impossible d’établir la connexion audio avec un joueur.");
+          });
         break;
       }
       case "answer": {
-        const peer = outPeers.current.get(signal.from);
-        if (peer) void peer.setRemoteDescription(new RTCSessionDescription(signal.payload as RTCSessionDescriptionInit));
+        const peer = peers.current.get(signal.from);
+        if (peer?.signalingState === "have-local-offer") {
+          void peer.setRemoteDescription(new RTCSessionDescription(signal.payload as RTCSessionDescriptionInit))
+            .then(() => flushPendingIce(signal.from, peer))
+            .catch(() => setError("Impossible de terminer la connexion audio avec un joueur."));
+        }
         break;
       }
       case "ice": {
-        const peer = inPeers.current.get(signal.from) ?? outPeers.current.get(signal.from);
-        if (peer) void peer.addIceCandidate(new RTCIceCandidate(signal.payload as RTCIceCandidateInit)).catch(() => { /* candidat hors délai */ });
+        const peer = peers.current.get(signal.from);
+        if (!peer || !peer.remoteDescription) {
+          const pending = pendingIceRef.current.get(signal.from) ?? [];
+          pending.push(signal.payload as RTCIceCandidateInit);
+          pendingIceRef.current.set(signal.from, pending);
+          break;
+        }
+        void peer.addIceCandidate(new RTCIceCandidate(signal.payload as RTCIceCandidateInit))
+          .catch(() => setError("Un élément réseau a empêché la connexion audio."));
         break;
       }
       case "stream-end": {
-        closeIn(signal.from);
+        remotePublishing.current.delete(signal.from);
+        closePeer(signal.from);
         break;
       }
     }
@@ -183,11 +261,11 @@ export function useTurnMedia({ channel, myPlayerId, enabled }: TurnMediaArgs): T
   }, [channel]);
 
   useEffect(() => () => {
-    localRef.current?.getTracks().forEach((track) => track.stop());
-    for (const peer of outPeers.current.values()) peer.close();
-    for (const peer of inPeers.current.values()) peer.close();
-    outPeers.current.clear();
-    inPeers.current.clear();
+    microphoneRef.current?.getTracks().forEach((track) => track.stop());
+    disconnectMicrophoneRef.current?.();
+    for (const peer of peers.current.values()) peer.close();
+    peers.current.clear();
+    pendingIceRef.current.clear();
   }, []);
 
   return { localStream, remoteStreams, error };
