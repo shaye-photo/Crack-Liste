@@ -258,8 +258,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .setup-card h1 { font-size: 30px; letter-spacing: -1.5px; }
   .home-footer, .game-footer { font-size: 8px; padding: 14px 0; }
   .game-layout { grid-template-columns: 1fr; padding-top: 22px; }
-  .media-video { max-height: 180px; }
-  .sidebar { order: -1; }
+  .media-video { max-height: 150px; }
+  .media-waiting { padding: 16px 10px; }
   .sidebar-rules { display: none; }
   .sidebar-heading { margin-bottom: 10px; }
   .sidebar .player-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
@@ -276,6 +276,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .theme-card { padding: 22px 18px 20px; }
   .theme-card h1 { font-size: clamp(20px, 6.4vw, 26px); margin: 8px 0 6px; }
   .turn-callout { min-height: 52px; margin: 12px 0 14px; }
+  .game-layout { scroll-padding-top: 12px; }
+  .action-panel { scroll-margin-top: 12px; }
   .winner-panel { min-height: 0; }
   .winner-panel h1 { font-size: 32px; letter-spacing: -1.8px; }
   .winner-cup { width: 52px; height: 52px; }
