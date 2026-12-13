@@ -330,7 +330,7 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
   if (action === "create_room") {
     const name = cleanName(body.name);
     const seconds = Number(body.turn_seconds ?? 30);
-    if (![20, 30, 45, 60].includes(seconds)) throw new Error("Durée de tour invalide.");
+    if (![15, 20, 30, 45, 60].includes(seconds)) throw new Error("Durée de tour invalide.");
     const activeLobbies = await admin.from("games")
       .select("id", { count: "exact", head: true })
       .eq("host_id", userId).eq("status", "lobby");

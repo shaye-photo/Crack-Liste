@@ -54,7 +54,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .text-input::placeholder { color: #aaa89f; }
 .text-input:focus, select:focus { border-color: #80a58d; box-shadow: 0 0 0 3px rgba(64, 124, 84, .1); }
 .duration-label { margin-top: 21px; }
-.duration-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 19px; }
+.duration-options { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 19px; }
 .duration-option { height: 37px; border: 1px solid #e8e6df; border-radius: 8px; color: #6f6d65; background: white; font-size: 12px; font-weight: 700; }
 .duration-option.selected { border-color: #407653; color: var(--green); background: #edf5ef; }
 .button { min-height: 43px; padding: 0 15px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid transparent; border-radius: 9px; font-size: 12px; font-weight: 800; transition: background .15s, transform .15s, border .15s; }
