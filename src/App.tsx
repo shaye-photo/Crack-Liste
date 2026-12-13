@@ -138,7 +138,7 @@ export default function App() {
       unlockAudio();
       if (musicPref()) setMusic(true);
     };
-    window.addEventListener("pointerdown", handler, { once: true });
+    window.addEventListener("pointerdown", handler);
     return () => window.removeEventListener("pointerdown", handler);
   }, []);
 
