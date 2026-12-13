@@ -7,7 +7,7 @@ import {
   Users, VolumeX, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
-import { duckMusic, musicSourcePref, playEffect, setMusicSource, unlockAudio, type MusicSource } from "./media/gameAudio";
+import { duckMusic, musicSourcePref, playEffect, RADIO_STATIONS, setMusicSource, setRadioStation, radioStationPref, unlockAudio, type MusicSource, type RadioStationId } from "./media/gameAudio";
 import { useTurnMedia } from "./media/useTurnMedia";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
@@ -126,6 +126,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [musicSource, setMusicSourceState] = useState<MusicSource>(musicSourcePref);
+  const [radioStation, setRadioStationState] = useState<RadioStationId>(radioStationPref);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [gameLeft, setGameLeft] = useState(0);
   const timeoutSent = useRef(false);
@@ -547,7 +548,7 @@ export default function App() {
           const next = order[(order.indexOf(musicSource) + 1) % order.length];
           setMusicSourceState(next);
           setMusicSource(next);
-        }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio chill" : "Musique : radio chill (SomaFM) — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
+        }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio" : "Musique : radio en direct — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro et les effets sonores partagés" : "Activer le micro et partager les effets sonores du jeu"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
@@ -582,14 +583,25 @@ export default function App() {
               ))}
             </div>
           )}
-          {(mediaOn || media.error || remoteAudioCount > 0) && (
+          {(mediaOn || media.error || remoteAudioCount > 0 || musicSource === "radio") && (
             <div className={`audio-bar ${media.error ? "audio-error" : ""}`}>
-              {media.error ? <MicOff size={14} /> : <Headphones size={14} />}
+              {media.error ? <MicOff size={14} /> : musicSource === "radio" ? <Radio size={14} /> : <Headphones size={14} />}
               <span>{media.error ?? (audioPlaybackBlocked
                 ? "Safari a bloqué l’audio entrant. Active le son avec ce bouton."
                 : remoteAudioCount > 0
                   ? `Audio connecté avec ${remoteAudioCount} joueur(s).`
-                  : "Audio activé, en attente d’un joueur. Active aussi la salle audio sur le Mac.")}</span>
+                  : musicSource === "radio"
+                    ? `Radio ${RADIO_STATIONS.find((station) => station.id === radioStation)?.name ?? "FIP"} en direct.`
+                    : "Audio activé, en attente d’un joueur. Active aussi la salle audio sur le Mac.")}</span>
+              {musicSource === "radio" && (
+                <select className="radio-select" value={radioStation} onChange={(event) => {
+                  const id = event.target.value as RadioStationId;
+                  setRadioStationState(id);
+                  setRadioStation(id);
+                }} aria-label="Station radio">
+                  {RADIO_STATIONS.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+                </select>
+              )}
               {audioPlaybackBlocked && remoteAudioCount > 0 && (
                 <button type="button" className="audio-enable" onClick={playRemoteAudio}>Activer le son</button>
               )}
