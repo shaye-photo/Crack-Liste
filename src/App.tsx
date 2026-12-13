@@ -235,6 +235,7 @@ export default function App() {
   });
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const actionPanelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (localVideoRef.current) localVideoRef.current.srcObject = media.localStream; }, [media.localStream]);
   useEffect(() => { if (remoteVideoRef.current) remoteVideoRef.current.srcObject = media.remoteStream; }, [media.remoteStream]);
 
@@ -319,6 +320,11 @@ export default function App() {
   const players = state?.players ?? [];
   const activePlayer = players.find((player) => player.id === game?.current_player_id);
   const isMyTurn = Boolean(me && game?.current_player_id === me.id);
+  useEffect(() => {
+    if (!isMyTurn || game?.status !== "playing") return;
+    if (window.matchMedia("(min-width: 721px)").matches) return;
+    actionPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [isMyTurn, game?.turn_number, game?.status]);
   const hasVoted = Boolean(me && game?.response && game.response.votes[me.id] !== undefined);
   const eligibleToVote = Boolean(me && game?.response && game.response.player_id !== me.id && !hasVoted);
   const myVote = game?.response && me ? game.response.votes[me.id] : undefined;
@@ -527,7 +533,7 @@ export default function App() {
               )}
 
               {game.status === "playing" && isMyTurn && (
-                <div className="action-panel">
+                <div className="action-panel" ref={actionPanelRef}>
                   <div className="action-heading"><span>TA MAIN</span><span>{state.hand.letters.length} LETTRE(S)</span></div>
                   <div className="letter-hand">
                     {state.hand.letters.map((letter, index) => (
