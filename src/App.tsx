@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
-  CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Headphones,
+  CircleHelp, Clock3, Copy, Crown, DoorClosed, DoorOpen, Eye, EyeOff, Flame, Headphones,
   Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Music, Plus, Radio,
   RefreshCw, RotateCcw, Send, Shield, SkipForward, Sparkles, Swords, Trophy,
   Users, VolumeX, X,
@@ -638,9 +638,14 @@ export default function App() {
               </div>
               <PlayerList players={players} game={game} me={me} />
               {me?.user_id === game.host_id ? (
-                <button className="button button-primary lobby-start" onClick={() => void act({ action: "start" })} disabled={busy || players.length < 2}>
-                  <Flame size={18} /> {players.length < 2 ? "En attente d’un autre joueur" : "Lancer la partie"}
-                </button>
+                <div className="lobby-host-actions">
+                  <button className="button button-primary lobby-start" onClick={() => void act({ action: "start" })} disabled={busy || players.length < 2}>
+                    <Flame size={18} /> {players.length < 2 ? "En attente d’un autre joueur" : "Lancer la partie"}
+                  </button>
+                  <button className="button button-outline lobby-close" onClick={() => { void act({ action: "close_room" }).then(() => leaveRoom()); }} disabled={busy} title="Fermer définitivement la salle pour tout le monde">
+                    <DoorClosed size={16} /> Fermer la salle
+                  </button>
+                </div>
               ) : (
                 <div className="waiting-host"><span className="pulse-dot" /> En attente du lancement par l’hôte…</div>
               )}
