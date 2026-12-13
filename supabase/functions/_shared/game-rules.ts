@@ -7,97 +7,79 @@ export const LETTER_COUNTS: Record<string, number> = {
   W: 2, X: 2, Y: 2, Z: 2,
 };
 
-export const THEMES = [
-  "Animaux",
-  "Métiers",
-  "Pays",
-  "Capitales",
-  "Villes de France",
-  "Prénoms féminins",
-  "Prénoms masculins",
-  "Fruits et légumes",
-  "Marques",
-  "Sports",
-  "Films",
-  "Chansons",
-  "Instruments de musique",
-  "Couleurs",
-  "Moyens de transport",
-  "Vêtements",
-  "Personnages de fiction",
-  "Plantes et fleurs",
-  "Parties du corps",
-  "Boissons",
-  "Dessins animés",
-  "Jeux vidéo",
-  "Personnages de bande dessinée",
-  "Chanteuses",
-  "Chanteurs",
-  "Chanteurs français",
-  "Groupes de musique",
-  "Célébrités françaises",
-  "Personnages historiques",
-  "Choses qu'on trouve dans une cuisine",
-  "Objets qui collent",
-  "Trucs qui puent",
-  "Objets qui piquent",
-  "Objets qui vibrent",
-  "Choses qui grattent",
-  "Choses qui brillent",
-  "Trucs qui tombent en panne",
-  "Objets qu'on trouve dans un sac",
-  "Objets trouvés dans une poche",
-  "Choses qu'on ne dit pas à son patron",
-  "Choses qu'on ne dit pas à ses parents",
-  "Excuses pour être en retard",
-  "Prétextes pour sortir du lit",
-  "Choses qu'on fait quand on s'ennuie",
-  "Choses qu'on cache dans un tiroir",
-  "Trucs que les enfants cassent toujours",
-  "Objets qu'on perd souvent",
-  "Raisons de se disputer",
-  "Choses qui rendent de mauvaise humeur",
-  "Choses qui font rire",
-  "Mots difficiles à prononcer",
-  "Mots qui font rigoler",
-  "Choses qu'on copie à l'école",
-  "Sujets d'examens",
-  "Choses qu'on apprend par cœur",
-  "Trucs qu'on oublie avant de partir",
-  "Choses qu'on achète pour rien",
-  "Objets qu'on garde par sentimentalité",
-  "Choses au fond d'un placard",
-  "Trucs trouvés sous le canapé",
-  "Choses au fond du frigo",
-  "Choses qu'on voudrait changer chez soi",
-  "Tâches ménagères détestées",
-  "Noms de films trop longs",
-  "Répliques de films cultes",
-  "Choses qu'on dit toujours",
-  "Mots utilisés à toutes les sauces",
-  "Gestes qu'on fait sans s'en rendre compte",
-  "Habitudes bizarres",
-  "Choses interdites chez la grand-mère",
-  "Cadeaux qu'on ne veut jamais recevoir",
-  "Choses qu'on fait avant une fête",
-  "Choses qui sentent bon",
-  "Trucs qui font peur la nuit",
-  "Bruits ennuyeux",
-  "Choses lentes",
-  "Choses très rapides",
-  "Choses fragiles",
-  "Choses solides",
-  "Choses qui piquent les yeux",
-  "Choses qu'on attrape au supermarché",
-  "Aliments qu'on refuse de goûter",
-  "Plats d'hiver",
-  "Desserts",
-  "Épices et condiments",
-  "Plats qu'on rate toujours",
-  "Voyages inoubliables",
-  "Lieux de vacances",
-  "Activités à la plage",
-];
+export const THEMES_BY_MODE = {
+  enfant: [
+    "Animaux de la ferme", "Animaux du zoo", "Animaux de compagnie", "Oiseaux",
+    "Insectes", "Dinosaures", "Fruits", "Légumes", "Couleurs", "Jours de la semaine",
+    "Chiffres", "Prénoms", "Métiers", "Sports", "Jouets", "Dessins animés",
+    "Héros de dessins animés", "Chansons pour enfants", "Contes et princesses",
+    "Véhicules", "Formes", "Saisons", "Fêtes", "Vêtements", "Parties du corps",
+    "École", "Jeux de cour de récré", "Gâteaux", "Boissons", "Pays merveilleux",
+  ],
+  normal: [
+    "Animaux", "Métiers", "Pays", "Capitales", "Villes de France",
+    "Prénoms féminins", "Prénoms masculins", "Fruits et légumes",
+    "Marques", "Sports", "Films", "Chansons", "Instruments de musique",
+    "Couleurs", "Moyens de transport", "Vêtements", "Personnages de fiction",
+    "Plantes et fleurs", "Parties du corps", "Boissons",
+    "Dessins animés", "Jeux vidéo", "Personnages de bande dessinée",
+    "Chanteuses", "Chanteurs", "Chanteurs français", "Groupes de musique",
+    "Célébrités françaises", "Personnages historiques",
+    "Choses qu'on trouve dans une cuisine", "Objets qui collent",
+    "Trucs qui puent", "Objets qui piquent", "Objets qui vibrent",
+    "Choses qui grattent", "Choses qui brillent", "Trucs qui tombent en panne",
+    "Objets qu'on trouve dans un sac", "Objets trouvés dans une poche",
+    "Choses qu'on ne dit pas à son patron", "Choses qu'on ne dit pas à ses parents",
+    "Excuses pour être en retard", "Prétextes pour sortir du lit",
+    "Choses qu'on fait quand on s'ennuie", "Choses qu'on cache dans un tiroir",
+    "Trucs que les enfants cassent toujours", "Objets qu'on perd souvent",
+    "Raisons de se disputer", "Choses qui rendent de mauvaise humeur",
+    "Choses qui font rire", "Mots difficiles à prononcer",
+    "Mots qui font rigoler", "Choses qu'on copie à l'école",
+    "Sujets d'examens", "Choses qu'on apprend par cœur",
+    "Trucs qu'on oublie avant de partir", "Choses qu'on achète pour rien",
+    "Objets qu'on garde par sentimentalité", "Choses au fond d'un placard",
+    "Trucs trouvés sous le canapé", "Choses au fond du frigo",
+    "Choses qu'on voudrait changer chez soi", "Tâches ménagères détestées",
+    "Noms de films trop longs", "Répliques de films cultes",
+    "Choses qu'on dit toujours", "Mots utilisés à toutes les sauces",
+    "Gestes qu'on fait sans s'en rendre compte", "Habitudes bizarres",
+    "Choses interdites chez la grand-mère", "Cadeaux qu'on ne veut jamais recevoir",
+    "Choses qu'on fait avant une fête", "Choses qui sentent bon",
+    "Trucs qui font peur la nuit", "Bruits ennuyeux", "Choses lentes",
+    "Choses très rapides", "Choses fragiles", "Choses solides",
+    "Choses qui piquent les yeux", "Choses qu'on attrape au supermarché",
+    "Aliments qu'on refuse de goûter", "Plats d'hiver", "Desserts",
+    "Épices et condiments", "Plats qu'on rate toujours",
+    "Voyages inoubliables", "Lieux de vacances", "Activités à la plage",
+  ],
+  humour: [
+    "Trucs qui puent", "Objets qui collent", "Choses qu'on ne dit pas à son patron",
+    "Excuses bidon", "Mots qui font rigoler", "Trucs trouvés sous le canapé",
+    "Choses interdites chez la grand-mère", "Plats qu'on rate toujours",
+    "Habitudes bizarres", "Bruits ennuyeux", "Cadeaux qu'on ne veut jamais recevoir",
+    "Choses qu'on cache aux parents", "Danses ringardes", "Coiffures ratées",
+    "Mode des années 90", "Choses qu'on fait quand personne ne regarde",
+    "Chansons qu'on chante sous la douche", "Danses de mariage",
+    "Super-pouvoirs inutiles", "Noms de films trop longs", "Objets qui piquent",
+    "Trucs qui tombent en panne", "Choses lentes", "Choses très rapides",
+    "Voisins bruyants", "Trucs qu'on fait le lundi", "Allergies bizarres",
+    "Phobies improbables", "Arguments de couple", "Messages qu'on n'ose pas envoyer",
+    "Prénoms d'animaux de compagnie", "Choses qu'on achète à 3h du matin",
+    "Déguisements ratés", "Blagues de papa", "Choses qui sentent bon",
+    "Réveils ratés", "Vocabulaire des ados", "Façons de dire bonjour",
+    "Objets qu'on garde pour rien", "Techniques de drague ratée",
+    "Choses qu'on promet chaque 1er janvier", "Sport olympique imaginaire",
+    "Noms d'équipes de foot improbables", "Talent caché", "Choses qui grattent",
+    "Vêtements qu'on ne met plus", "Objets qu'on collectionne sans raison",
+    "Choses qu'on dit à son chat", "Tâches qu'on reporte depuis des mois",
+    "Aliments qu'on refuse de goûter",
+  ],
+} as const;
+
+export type ThemeMode = keyof typeof THEMES_BY_MODE;
+
+export const THEMES: readonly string[] = THEMES_BY_MODE.normal;
 
 export const SPECIAL_CARDS = [
   "joker", "exchange", "forced_draw", "pass",
@@ -178,18 +160,30 @@ export function drawPenaltyLetter(deck: string[], playerCount: number): { letter
   return { letter, deck: nextDeck };
 }
 
-export function drawSpecial(): SpecialCard {
-  return SPECIAL_CARDS[Math.floor(Math.random() * SPECIAL_CARDS.length)];
+export const MAX_SPECIALS = 3;
+export const SPECIAL_DRAW_CHANCE = 0.3;
+
+export function drawSpecial(enabled: readonly string[] = SPECIAL_CARDS): SpecialCard {
+  const pool = enabled.filter(isSpecialCard);
+  const choices = pool.length > 0 ? pool : SPECIAL_CARDS;
+  return choices[Math.floor(Math.random() * choices.length)];
 }
 
-export function pickTheme(usedThemes: readonly string[] = []): string {
-  const unusedThemes = THEMES.filter((theme) => !usedThemes.includes(theme));
+export function pickTheme(mode: string = "normal", usedThemes: readonly string[] = []): string {
+  const bank = THEMES_BY_MODE[(mode as ThemeMode)] ?? THEMES_BY_MODE.normal;
+  const unusedThemes = bank.filter((theme) => !usedThemes.includes(theme));
   const choices = unusedThemes.length > 0
     ? unusedThemes
-    : THEMES.filter((theme) => theme !== usedThemes[usedThemes.length - 1]);
+    : bank.filter((theme) => theme !== usedThemes[usedThemes.length - 1]);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
 export function isSpecialCard(value: string): value is SpecialCard {
   return (SPECIAL_CARDS as readonly string[]).includes(value);
+}
+
+export const TARGET_SPECIALS = ["forced_draw", "steal", "block"] as const;
+
+export function specialNeedsTarget(card: string): boolean {
+  return (TARGET_SPECIALS as readonly string[]).includes(card);
 }

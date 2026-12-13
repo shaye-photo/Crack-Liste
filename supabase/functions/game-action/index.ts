@@ -7,10 +7,15 @@ import {
   drawLetter,
   drawPenaltyLetter,
   drawSpecial,
+  MAX_SPECIALS,
+  SPECIAL_DRAW_CHANCE,
+  specialNeedsTarget,
+  THEMES_BY_MODE,
   isResponseAccepted,
   isSpecialCard,
   penaltyForLetter,
   pickTheme,
+  SPECIAL_CARDS,
   type SpecialCard,
 } from "../_shared/game-rules.ts";
 
@@ -27,6 +32,9 @@ type Game = {
   status: "lobby" | "playing" | "voting" | "finished";
   current_theme: string | null;
   theme_history: string[];
+  enabled_specials: string[] | null;
+  vote_seconds: number | null;
+  theme_mode: string | null;
   current_player_id: string | null;
   direction: number;
   turn_seconds: number;
@@ -65,6 +73,8 @@ type ResponseState = {
   joker_used: boolean;
   extra_discard: string | null;
   penalty_targets?: string[];
+  special_card?: string;
+  special_targets?: string[];
   votes: Record<string, boolean>;
 };
 
@@ -196,7 +206,16 @@ async function withGameLock<T>(gameId: string, operation: () => Promise<T>): Pro
 async function drawToHand(game: Game, player: Player, count = 1): Promise<Game> {
   const hand = await getHand(player);
   const deck = await getDeck(game.id);
+  const enabledSpecials = game.enabled_specials ?? SPECIAL_CARDS;
   for (let i = 0; i < count; i += 1) {
+    if (
+      hand.specials.length < MAX_SPECIALS &&
+      enabledSpecials.length > 0 &&
+      Math.random() < SPECIAL_DRAW_CHANCE
+    ) {
+      hand.specials.push(drawSpecial(enabledSpecials));
+      continue;
+    }
     const drawn = drawLetter(deck);
     hand.letters.push(drawn.letter);
     deck.splice(0, deck.length, ...drawn.deck);
@@ -238,7 +257,7 @@ async function advanceTurn(game: Game, activePlayerId: string): Promise<Game> {
   let nextTheme = game.current_theme;
   let themeHistory = usedThemes;
   if (themeChanges) {
-    nextTheme = pickTheme(usedThemes);
+    nextTheme = pickTheme(game.theme_mode ?? "normal", usedThemes);
     themeHistory = usedThemes.includes(nextTheme)
       ? [nextTheme]
       : [...usedThemes, nextTheme];
@@ -292,6 +311,31 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
       hand.specials.splice(cardIndex, 1);
     }
     await saveHand(hand);
+    if (response.special_card) {
+      const cardIndex = hand.specials.indexOf(response.special_card);
+      if (cardIndex < 0) throw new Error("La carte spéciale n'est plus dans la main.");
+      hand.specials.splice(cardIndex, 1);
+      await saveHand(hand);
+      for (const targetId of response.special_targets ?? []) {
+        const target = players.find((entry) => entry.id === targetId);
+        if (!target || target.id === player.id) throw new Error("La cible de la carte spéciale n'est plus disponible.");
+        if (response.special_card === "forced_draw") {
+          await drawToHand(game, target);
+        } else if (response.special_card === "steal") {
+          const targetHand = await getHand(target);
+          if (targetHand.letters.length > 0) {
+            const stealIndex = Math.floor(Math.random() * targetHand.letters.length);
+            hand.letters.push(targetHand.letters.splice(stealIndex, 1)[0]);
+            await saveHand(targetHand);
+            await saveHand(hand);
+          }
+        } else if (response.special_card === "block") {
+          const result = await admin.from("game_players")
+            .update({ special_blocked: true }).eq("id", target.id);
+          if (result.error) throw new Error(result.error.message);
+        }
+      }
+    }
     const penaltiesByPlayer = new Map<string, number>();
     for (const targetId of penaltyTargets) {
       penaltiesByPlayer.set(targetId, (penaltiesByPlayer.get(targetId) ?? 0) + 1);
@@ -331,6 +375,14 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     const name = cleanName(body.name);
     const seconds = Number(body.turn_seconds ?? 30);
     if (![15, 20, 30, 45, 60].includes(seconds)) throw new Error("Durée de tour invalide.");
+    const rawSpecials = body.enabled_specials ?? SPECIAL_CARDS;
+    if (!Array.isArray(rawSpecials) || rawSpecials.length === 0 || rawSpecials.some((card) => typeof card !== "string" || !isSpecialCard(card))) {
+      throw new Error("Sélection de cartes spéciales invalide.");
+    }
+    const enabledSpecials = [...new Set(rawSpecials as string[])];
+    const voteSeconds = Number(body.vote_seconds ?? 8);
+    if (![5, 8, 12, 20].includes(voteSeconds)) throw new Error("Temps de validation invalide.");
+    const themeMode = typeof body.theme_mode === "string" && body.theme_mode in THEMES_BY_MODE ? body.theme_mode : "normal";
     const activeLobbies = await admin.from("games")
       .select("id", { count: "exact", head: true })
       .eq("host_id", userId).eq("status", "lobby");
@@ -351,6 +403,9 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
       code,
       host_id: userId,
       turn_seconds: seconds,
+      enabled_specials: enabledSpecials,
+      vote_seconds: voteSeconds,
+      theme_mode: themeMode,
       max_players: DEFAULT_PLAYER_CAPACITY,
     }).select("*").single()) as Game;
     const player = requireOk(await admin.from("game_players").insert({
@@ -424,12 +479,12 @@ async function startGame(game: Game, caller: Player): Promise<Game> {
       hand.letters.push(drawn.letter);
       deck.splice(0, deck.length, ...drawn.deck);
     }
-    hand.specials.push(drawSpecial());
+    hand.specials.push(drawSpecial(game.enabled_specials ?? SPECIAL_CARDS));
     await saveHand(hand);
   }
   await saveDeck(game.id, deck);
   const starter = players[Math.floor(Math.random() * players.length)];
-  const initialTheme = pickTheme();
+  const initialTheme = pickTheme(game.theme_mode ?? "normal");
   return await saveGame(game.id, {
     status: "playing",
     current_theme: initialTheme,
@@ -481,6 +536,31 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
   )) {
     throw new Error("La double défausse ou cette lettre n'est pas disponible.");
   }
+  const rawSpecialCard = typeof body.special_card === "string" ? body.special_card : "";
+  const rawSpecialTargets = body.special_targets ?? [];
+  let specialCard = "";
+  let specialTargets: string[] = [];
+  if (rawSpecialCard) {
+    if (!isSpecialCard(rawSpecialCard)) throw new Error("Cette carte spéciale n'existe pas.");
+    if (!(game.enabled_specials ?? SPECIAL_CARDS).includes(rawSpecialCard)) {
+      throw new Error("Cette carte est désactivée dans cette partie.");
+    }
+    if (!specialNeedsTarget(rawSpecialCard)) {
+      throw new Error("Cette carte se joue seule, pas avec une réponse.");
+    }
+    if (!hand.specials.includes(rawSpecialCard)) throw new Error("Tu ne possèdes pas cette carte.");
+    if (player.special_blocked) throw new Error("Tu ne peux pas jouer de carte spéciale pendant ce tour.");
+    if (!Array.isArray(rawSpecialTargets) || rawSpecialTargets.some((targetId) => typeof targetId !== "string")) {
+      throw new Error("Choisis un adversaire pour la carte spéciale.");
+    }
+    specialTargets = [...new Set(rawSpecialTargets as string[])];
+    if (specialTargets.length !== 1) throw new Error("Choisis exactement un adversaire pour cette carte.");
+    const opponents = (await getPlayers(game.id)).filter((entry) => entry.id !== player.id);
+    if (specialTargets.some((targetId) => !opponents.some((opponent) => opponent.id === targetId))) {
+      throw new Error("La cible de la carte spéciale doit être un adversaire.");
+    }
+    specialCard = rawSpecialCard;
+  }
   return await saveGame(game.id, {
     status: "voting",
     response: {
@@ -490,9 +570,11 @@ async function submitWord(game: Game, player: Player, body: Record<string, unkno
       joker_used: jokerUsed,
       extra_discard: extraDiscard,
       penalty_targets: penaltyTargets,
+      special_card: specialCard || undefined,
+      special_targets: specialTargets.length ? specialTargets : undefined,
       votes: {},
     },
-    vote_deadline: new Date(Date.now() + 8_000).toISOString(),
+    vote_deadline: new Date(Date.now() + (game.vote_seconds ?? 8) * 1000).toISOString(),
   });
 }
 
@@ -508,6 +590,12 @@ async function playSpecial(game: Game, player: Player, body: Record<string, unkn
   const card = typeof body.card === "string" ? body.card : "";
   if (!isSpecialCard(card)) {
     throw new Error("Cette carte se joue avec une réponse, ou n'existe pas.");
+  }
+  if (!(game.enabled_specials ?? SPECIAL_CARDS).includes(card)) {
+    throw new Error("Cette carte est désactivée dans cette partie.");
+  }
+  if (specialNeedsTarget(card)) {
+    throw new Error("Choisis ton mot d'abord : cette carte s'applique après ta réponse.");
   }
   const cardIndex = hand.specials.indexOf(card);
   if (cardIndex < 0) throw new Error("Tu ne possèdes pas cette carte.");
