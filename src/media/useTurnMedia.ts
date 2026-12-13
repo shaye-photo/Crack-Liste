@@ -19,79 +19,75 @@ function createPeer(): RTCPeerConnection {
 type TurnMediaArgs = {
   channel: RealtimeChannel | null;
   myPlayerId: string | null;
-  isPresenter: boolean;
   enabled: boolean;
 };
 
 export type TurnMedia = {
   localStream: MediaStream | null;
-  remoteStream: MediaStream | null;
-  presenterPlayerId: string | null;
+  remoteStreams: Record<string, MediaStream>;
   error: string | null;
 };
 
 /**
- * Pair-à-pair audio/vidéo pour le tour en cours : seul le joueur actif
- * diffuse (caméra + micro), les autres joueurs le regardent via des
- * connexions WebRTC directes. La signalisation passe par le canal
- * Supabase Realtime de la partie.
+ * Salle audio pair-à-pair en mesh : chaque joueur qui active son micro
+ * diffuse son flux, et tous les participants connectés s'entendent
+ * simultanément. La signalisation passe par le canal Supabase Realtime.
  */
-export function useTurnMedia({ channel, myPlayerId, isPresenter, enabled }: TurnMediaArgs): TurnMedia {
+export function useTurnMedia({ channel, myPlayerId, enabled }: TurnMediaArgs): TurnMedia {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
-  const [presenterPlayerId, setPresenterPlayerId] = useState<string | null>(null);
+  const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [error, setError] = useState<string | null>(null);
-  const peers = useRef(new Map<string, RTCPeerConnection>());
+  const outPeers = useRef(new Map<string, RTCPeerConnection>());
+  const inPeers = useRef(new Map<string, RTCPeerConnection>());
   const localRef = useRef<MediaStream | null>(null);
-  const activeRef = useRef(false);
-  const presenterRef = useRef<string | null>(null);
+  const enabledRef = useRef(false);
   const signalHandlerRef = useRef<(signal: Signal) => void>(() => {});
-
-  useEffect(() => { presenterRef.current = presenterPlayerId; }, [presenterPlayerId]);
 
   const send = useCallback((signal: Signal) => {
     void channel?.send({ type: "broadcast", event: "media", payload: signal });
   }, [channel]);
 
-  const closePeer = useCallback((peerId: string) => {
-    const peer = peers.current.get(peerId);
+  const closeOut = useCallback((peerId: string) => {
+    const peer = outPeers.current.get(peerId);
     if (peer) {
       peer.ontrack = null;
       peer.onicecandidate = null;
       peer.close();
-      peers.current.delete(peerId);
+      outPeers.current.delete(peerId);
     }
   }, []);
 
-  const closeAll = useCallback(() => {
-    for (const peerId of [...peers.current.keys()]) closePeer(peerId);
-  }, [closePeer]);
+  const closeIn = useCallback((peerId: string) => {
+    const peer = inPeers.current.get(peerId);
+    if (peer) {
+      peer.ontrack = null;
+      peer.onicecandidate = null;
+      peer.close();
+      inPeers.current.delete(peerId);
+    }
+    setRemoteStreams((current) => {
+      if (!(peerId in current)) return current;
+      const next = { ...current };
+      delete next[peerId];
+      return next;
+    });
+  }, []);
 
-  const stopPresenter = useCallback((broadcast = true) => {
+  const stopPublishing = useCallback((broadcast = true) => {
     if (broadcast) send({ type: "stream-end", from: myPlayerId ?? "" });
-    closeAll();
+    for (const peerId of [...outPeers.current.keys()]) closeOut(peerId);
     localRef.current?.getTracks().forEach((track) => track.stop());
     localRef.current = null;
     setLocalStream(null);
-  }, [closeAll, myPlayerId, send]);
+  }, [closeOut, myPlayerId, send]);
 
-  const attachPresenterHandlers = useCallback((peer: RTCPeerConnection, viewerId: string) => {
-    const stream = localRef.current;
-    if (stream) stream.getTracks().forEach((track) => peer.addTrack(track, stream));
-    peer.onicecandidate = (event) => {
-      if (event.candidate) send({ type: "ice", from: myPlayerId ?? "", to: viewerId, payload: event.candidate.toJSON() });
-    };
-  }, [myPlayerId, send]);
-
-  const startPresenter = useCallback(async () => {
-    if (activeRef.current) return;
-    activeRef.current = true;
+  const startPublishing = useCallback(async () => {
+    if (localRef.current) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      if (!activeRef.current) {
+      if (!enabledRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -100,52 +96,43 @@ export function useTurnMedia({ channel, myPlayerId, isPresenter, enabled }: Turn
       setError(null);
       send({ type: "stream-start", from: myPlayerId ?? "" });
     } catch (mediaError) {
-      activeRef.current = false;
       const name = mediaError instanceof DOMException ? mediaError.name : "";
       setError(name === "NotAllowedError"
-        ? "Accès caméra/micro refusé — autorisez-le dans votre navigateur pour partager votre tour."
-        : "Caméra/micro indisponible sur cet appareil.");
+        ? "Accès micro refusé — autorisez-le dans votre navigateur pour rejoindre la salle audio."
+        : "Micro indisponible sur cet appareil.");
     }
   }, [myPlayerId, send]);
 
-  // Cycle de vie du présentateur (joueur actif)
   useEffect(() => {
-    if (enabled && isPresenter) {
-      void startPresenter();
-      return () => { activeRef.current = false; stopPresenter(); };
+    enabledRef.current = enabled;
+    if (enabled) {
+      void startPublishing();
+    } else {
+      stopPublishing();
+      setError(null);
     }
-    activeRef.current = false;
-    stopPresenter();
-  }, [enabled, isPresenter, startPresenter, stopPresenter]);
+  }, [enabled, startPublishing, stopPublishing]);
 
-  // Logique de signalisation (mise à jour à chaque rendu, appelée par le dispatcher stable)
   signalHandlerRef.current = (signal: Signal) => {
     if (!signal || signal.from === myPlayerId) return;
     if (signal.to && signal.to !== myPlayerId) return;
     switch (signal.type) {
       case "stream-start": {
-        setPresenterPlayerId(signal.from);
-        if (!activeRef.current) {
-          closeAll();
-          setRemoteStream(null);
+        if (enabledRef.current && !inPeers.current.has(signal.from)) {
           send({ type: "request", from: myPlayerId ?? "", to: signal.from });
         }
         break;
       }
-      case "stream-end": {
-        if (presenterRef.current === signal.from || presenterRef.current === null) {
-          closeAll();
-          setRemoteStream(null);
-          setPresenterPlayerId(null);
-        }
-        break;
-      }
       case "request": {
-        if (!activeRef.current || !localRef.current) break;
-        closePeer(signal.from);
+        if (!localRef.current || !enabledRef.current) break;
+        closeOut(signal.from);
         const peer = createPeer();
-        peers.current.set(signal.from, peer);
-        attachPresenterHandlers(peer, signal.from);
+        outPeers.current.set(signal.from, peer);
+        const stream = localRef.current;
+        stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+        peer.onicecandidate = (event) => {
+          if (event.candidate) send({ type: "ice", from: myPlayerId ?? "", to: signal.from, payload: event.candidate.toJSON() });
+        };
         void peer.createOffer().then(async (offer) => {
           await peer.setLocalDescription(offer);
           send({ type: "offer", from: myPlayerId ?? "", to: signal.from, payload: offer });
@@ -153,10 +140,13 @@ export function useTurnMedia({ channel, myPlayerId, isPresenter, enabled }: Turn
         break;
       }
       case "offer": {
-        closeAll();
+        closeIn(signal.from);
         const peer = createPeer();
-        peers.current.set(signal.from, peer);
-        peer.ontrack = (event) => setRemoteStream(event.streams[0] ?? null);
+        inPeers.current.set(signal.from, peer);
+        peer.ontrack = (event) => {
+          const remote = event.streams[0];
+          if (remote) setRemoteStreams((current) => ({ ...current, [signal.from]: remote }));
+        };
         peer.onicecandidate = (event) => {
           if (event.candidate) send({ type: "ice", from: myPlayerId ?? "", to: signal.from, payload: event.candidate.toJSON() });
         };
@@ -166,36 +156,39 @@ export function useTurnMedia({ channel, myPlayerId, isPresenter, enabled }: Turn
             await peer.setLocalDescription(answer);
             send({ type: "answer", from: myPlayerId ?? "", to: signal.from, payload: answer });
           })
-          .catch(() => setError("Impossible d'établir la connexion vidéo avec le joueur actif."));
-        setPresenterPlayerId(signal.from);
+          .catch(() => setError("Impossible d'établir la connexion audio avec un joueur."));
         break;
       }
       case "answer": {
-        const peer = peers.current.get(signal.from);
+        const peer = outPeers.current.get(signal.from);
         if (peer) void peer.setRemoteDescription(new RTCSessionDescription(signal.payload as RTCSessionDescriptionInit));
         break;
       }
       case "ice": {
-        const peer = peers.current.get(signal.from);
+        const peer = inPeers.current.get(signal.from) ?? outPeers.current.get(signal.from);
         if (peer) void peer.addIceCandidate(new RTCIceCandidate(signal.payload as RTCIceCandidateInit)).catch(() => { /* candidat hors délai */ });
+        break;
+      }
+      case "stream-end": {
+        closeIn(signal.from);
         break;
       }
     }
   };
 
-  // Dispatcher stable : un seul abonnement par canal, jamais accumulé
   useEffect(() => {
     if (!channel) return;
     const dispatcher = ({ payload }: { payload: unknown }) => signalHandlerRef.current(payload as Signal);
     channel.on("broadcast", { event: "media" }, dispatcher);
   }, [channel]);
 
-  // Nettoyage complet au démontage
   useEffect(() => () => {
     localRef.current?.getTracks().forEach((track) => track.stop());
-    for (const peer of peers.current.values()) peer.close();
-    peers.current.clear();
+    for (const peer of outPeers.current.values()) peer.close();
+    for (const peer of inPeers.current.values()) peer.close();
+    outPeers.current.clear();
+    inPeers.current.clear();
   }, []);
 
-  return { localStream, remoteStream, presenterPlayerId, error };
+  return { localStream, remoteStreams, error };
 }

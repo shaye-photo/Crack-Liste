@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Check,
-  CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Layers3,
-  LockKeyhole, LogOut, MessageCircleWarning, Plus, RefreshCw, RotateCcw, Send,
-  Shield, SkipForward, Sparkles, Swords, Trophy, Users, Video, VideoOff, X,
+  CircleHelp, Clock3, Copy, Crown, DoorOpen, Eye, EyeOff, Flame, Headphones,
+  Layers3, LockKeyhole, LogOut, MessageCircleWarning, Mic, MicOff, Plus,
+  RefreshCw, RotateCcw, Send, Shield, SkipForward, Sparkles, Swords, Trophy,
+  Users, X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { useTurnMedia } from "./media/useTurnMedia";
@@ -230,14 +231,9 @@ export default function App() {
   const media = useTurnMedia({
     channel: mediaChannel,
     myPlayerId: state?.player?.id ?? null,
-    isPresenter: mediaOn && Boolean(state?.player && state.game?.current_player_id === state.player.id),
     enabled: mediaOn && Boolean(state?.game.id),
   });
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const actionPanelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => { if (localVideoRef.current) localVideoRef.current.srcObject = media.localStream; }, [media.localStream]);
-  useEffect(() => { if (remoteVideoRef.current) remoteVideoRef.current.srcObject = media.remoteStream; }, [media.remoteStream]);
 
   const deadline = state?.game.status === "voting"
     ? state.game.vote_deadline
@@ -417,28 +413,33 @@ export default function App() {
       <header className="topbar game-topbar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}><span className="brand-mark"><Sparkles size={20} /></span> crack liste<span className="brand-period">.</span></a>
         <div className="room-pill"><span className="online-dot" /> SALLE <strong>{game.code}</strong></div>
-        <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper caméra et micro" : "Activer caméra et micro (visible pendant vos tours)"} aria-label="Caméra et micro">{mediaOn ? <Video size={17} /> : <VideoOff size={17} />}</button>
+        <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro (salle audio)" : "Activer la salle audio — tout le monde peut se parler"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button leave-button" onClick={leaveRoom} title="Quitter la salle" aria-label="Quitter la salle"><LogOut size={17} /></button>
       </header>
 
       <div className="game-layout">
         <section className="play-column">
+          {Object.entries(media.remoteStreams).map(([peerId, stream]) => (
+            <audio key={peerId} autoPlay ref={(element) => { if (element) element.srcObject = stream; }} />
+          ))}
           {game.status !== "lobby" && (
-            <div className={`media-panel ${mediaOn ? "media-live" : ""}`}>
-              {mediaOn && isMyTurn && media.localStream ? (
-                <>
-                  <video ref={localVideoRef} autoPlay playsInline muted className="media-video media-video-local" />
-                  <span className="media-label"><Video size={13} /> À vous de jouer — tout le monde vous regarde<span className="brand-period">.</span></span>
-                </>
-              ) : media.remoteStream ? (
-                <>
-                  <video ref={remoteVideoRef} autoPlay playsInline className="media-video" />
-                  <span className="media-label"><Video size={13} /> Caméra de {activePlayer?.display_name}<span className="brand-period">.</span></span>
-                </>
-              ) : (
-                <span className="media-label media-waiting"><VideoOff size={13} /> {mediaOn ? `En attente de la caméra de ${activePlayer?.display_name ?? "…"}…` : "Caméra coupée — activez-la pour montrer vos tours"}</span>
-              )}
-              {media.error && <span className="media-error">{media.error}</span>}
+            <div className="score-strip">
+              {players.map((player, index) => (
+                <span key={player.id} className={`score-chip ${game.current_player_id === player.id ? "score-active" : ""}`}>
+                  <span className={`player-avatar avatar-${index % 5}`}>{player.display_name.slice(0, 1).toUpperCase()}</span>
+                  <span className="score-name">{player.display_name}{player.id === me?.id && <small>TOI</small>}</span>
+                  <span className="score-counts">
+                    <span className="mini-card-count">{player.letter_count}</span><span className="mini-card">L</span>
+                    <span className="mini-card-count special-count">{player.special_count}</span><span className="mini-card special-mini">✦</span>
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+          {game.status !== "lobby" && (mediaOn || media.error) && (
+            <div className={`audio-bar ${media.error ? "audio-error" : ""}`}>
+              {media.error ? <MicOff size={14} /> : <Headphones size={14} />}
+              <span>{media.error ?? "Salle audio activée — tout le monde peut se parler."}</span>
             </div>
           )}
           {game.status === "lobby" ? (
