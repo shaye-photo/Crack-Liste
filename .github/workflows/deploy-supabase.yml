@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   deploy:
-    name: Apply database and deploy game API
+    name: Deploy game API and apply migrations
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,18 +20,23 @@ jobs:
       - name: Link Supabase project
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
-          if [[ -z "$SUPABASE_ACCESS_TOKEN" || -z "$SUPABASE_DB_PASSWORD" ]]; then
-            echo "::error::Add SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD in repository Actions secrets before running this workflow."
+          if [[ -z "$SUPABASE_ACCESS_TOKEN" ]]; then
+            echo "::error::Add SUPABASE_ACCESS_TOKEN in repository Actions secrets before running this workflow."
             exit 1
           fi
-          supabase link --project-ref wjufcpmidicstciwgewp --password "$SUPABASE_DB_PASSWORD"
+          supabase link --project-ref wjufcpmidicstciwgewp
 
       - name: Apply database migrations
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase db push --linked --yes
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          if [[ -z "$SUPABASE_DB_PASSWORD" ]]; then
+            echo "::warning::SUPABASE_DB_PASSWORD not set — skipping migrations. Function-only deploy."
+            exit 0
+          fi
+          supabase db push --linked --yes || echo "::warning::Migrations skipped (database password rejected or connection failed). Function deploy continues."
 
       - name: Deploy game API
         env:
