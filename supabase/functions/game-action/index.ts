@@ -21,6 +21,8 @@ import {
 
 const GAME_DURATION_SECONDS = 30 * 60;
 const EXTEND_SECONDS = 15 * 60;
+const TARGETING_SECONDS = 10;
+const TURN_EXTENSION_SECONDS = 10;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -79,6 +81,7 @@ type ResponseState = {
   penalty_targets?: string[];
   special_card?: string;
   special_targets?: string[];
+  penalties_pending?: boolean;
   votes: Record<string, boolean>;
 };
 
@@ -298,6 +301,12 @@ async function finishVote(game: Game, deadlineExpired = false): Promise<Game> {
     throw new Error("Une cible de pénalité n’est plus disponible.");
   }
 
+  if (accepted && penaltyTargets.length === 0 && penaltyForLetter(response.letter) > 0 && !response.penalties_pending) {
+    return await saveGame(game.id, {
+      response: { ...game.response, penalties_pending: true },
+      vote_deadline: new Date(Date.now() + TARGETING_SECONDS * 1000).toISOString(),
+    });
+  }
   if (accepted) {
     const hand = await getHand(player);
     if (response.letter) {
@@ -728,6 +737,14 @@ async function finishByTime(game: Game): Promise<Game> {
   });
 }
 
+async function extendTurn(game: Game, player: Player): Promise<Game> {
+  if (game.status !== "playing" || game.current_player_id !== player.id) throw new Error("Ce n'est pas ton tour.");
+  const base = game.turn_deadline ? Date.parse(game.turn_deadline) : Date.now();
+  return await saveGame(game.id, {
+    turn_deadline: new Date(base + TURN_EXTENSION_SECONDS * 1000).toISOString(),
+  });
+}
+
 async function extendGame(game: Game, player: Player): Promise<Game> {
   if (game.status !== "playing" && game.status !== "voting") throw new Error("La partie n'est pas en cours.");
   if (game.host_id !== player.user_id) throw new Error("Seul l'hôte peut prolonger la partie.");
@@ -837,6 +854,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "extend_time":
           updatedGame = await extendGame(game, player);
+          break;
+        case "extend_turn":
+          updatedGame = await extendTurn(game, player);
           break;
         case "pass_turn":
           updatedGame = await passTurn(game, player);
