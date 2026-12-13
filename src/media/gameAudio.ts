@@ -1,8 +1,8 @@
 type EffectName = "turn" | "vote" | "special" | "victory";
 
 const MUSIC_KEY = "crack-liste-music";
-const MUSIC_LEVEL = 0.055;
-const DUCK_LEVEL = 0.012;
+const MUSIC_LEVEL = 0.22;
+const DUCK_LEVEL = 0.06;
 const FX_LEVEL = 0.16;
 const CHORD_SECONDS = 3.6;
 const CHORDS: number[][] = [
@@ -66,10 +66,10 @@ function scheduleChord(time: number): void {
   chord.forEach((freq, index) => {
     const osc = context.createOscillator();
     const gain = context.createGain();
-    osc.type = "sine";
+    osc.type = "triangle";
     osc.frequency.value = index === 0 ? freq / 2 : freq;
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(index === 0 ? 0.5 : 0.3, time + 1.4);
+    gain.gain.linearRampToValueAtTime(index === 0 ? 0.4 : 0.28, time + 1.4);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + CHORD_SECONDS);
     osc.connect(gain);
     gain.connect(bus);
@@ -81,7 +81,7 @@ function scheduleChord(time: number): void {
   sparkle.type = "triangle";
   sparkle.frequency.value = chord[2] * 2;
   sparkleGain.gain.setValueAtTime(0.0001, time + CHORD_SECONDS * 0.5);
-  sparkleGain.gain.linearRampToValueAtTime(0.08, time + CHORD_SECONDS * 0.6);
+  sparkleGain.gain.linearRampToValueAtTime(0.14, time + CHORD_SECONDS * 0.6);
   sparkleGain.gain.exponentialRampToValueAtTime(0.0001, time + CHORD_SECONDS * 0.95);
   sparkle.connect(sparkleGain);
   sparkleGain.connect(bus);
