@@ -391,7 +391,7 @@ export default function App() {
             <input id="player-name" className="text-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Camille" maxLength={18} minLength={2} autoComplete="nickname" />
             <div className="field-label duration-label">Durée d’un tour</div>
             <div className="duration-options">
-              {[20, 30, 45, 60].map((seconds) => (
+              {[15, 20, 30, 45, 60].map((seconds) => (
                 <button key={seconds} type="button" className={`duration-option ${turnSeconds === seconds ? "selected" : ""}`} onClick={() => setTurnSeconds(seconds)}>{seconds}s</button>
               ))}
             </div>
