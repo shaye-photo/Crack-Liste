@@ -155,15 +155,16 @@ async function getPlayers(gameId: string): Promise<Player[]> {
   return players.map((player) => ({ ...player, rejoin_token: undefined }));
 }
 
-async function attachRejoinToken(playerId: string): Promise<string | null> {
+async function insertPlayerRow(gameId: string, userId: string, name: string, seat: number): Promise<Player> {
   const token = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
-  const result = await admin.from("game_players")
-    .update({ rejoin_token: token }).eq("id", playerId).select("rejoin_token").single();
-  if (result.error) {
-    console.error("rejoin_token indisponible :", result.error.message);
-    return null;
-  }
-  return (result.data as { rejoin_token: string | null }).rejoin_token;
+  const withToken = await admin.from("game_players").insert({
+    game_id: gameId, user_id: userId, display_name: name, seat, rejoin_token: token,
+  }).select("*").single();
+  if (!withToken.error) return withToken.data as Player;
+  const withoutToken = await admin.from("game_players").insert({
+    game_id: gameId, user_id: userId, display_name: name, seat,
+  }).select("*").single();
+  return requireOk(withoutToken) as Player;
 }
 
 async function getMember(gameId: string, userId: string): Promise<Player> {
@@ -467,14 +468,11 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
       theme_mode: themeMode,
       max_players: DEFAULT_PLAYER_CAPACITY,
     }).select("*").single()) as Game;
-    const player = requireOk(await admin.from("game_players").insert({
-      game_id: game.id, user_id: userId, display_name: name, seat: 0,
-    }).select("*").single()) as Player;
+    const player = await insertPlayerRow(game.id, userId, name, 0);
     requireOk(await admin.from("player_hands").insert({
       player_id: player.id, game_id: game.id, user_id: userId,
     }));
     requireOk(await admin.from("game_decks").insert({ game_id: game.id }));
-    await attachRejoinToken(player.id);
     return await gameState(game.id, userId);
   }
 
@@ -524,16 +522,10 @@ async function createOrJoin(action: string, body: Record<string, unknown>, userI
     if (players.length >= game.max_players) {
       throw new Error(`Cette salle est complète (${game.max_players} places).`);
     }
-    const player = requireOk(await admin.from("game_players").insert({
-      game_id: game.id,
-      user_id: userId,
-      display_name: cleanName(body.name),
-      seat: players.length,
-    }).select("*").single()) as Player;
+    const player = await insertPlayerRow(game.id, userId, cleanName(body.name), players.length);
     requireOk(await admin.from("player_hands").insert({
       player_id: player.id, game_id: game.id, user_id: userId,
     }));
-    await attachRejoinToken(player.id);
     return await gameState(game.id, userId);
   });
 }
