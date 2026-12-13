@@ -131,6 +131,7 @@ export default function App() {
   const prevStatus = useRef<GameStatus | null>(null);
   const prevCurrent = useRef<string | null>(null);
   const prevSpecials = useRef(-1);
+  const turnExtended = useRef(false);
 
   useEffect(() => {
     const handler = () => {
@@ -148,6 +149,7 @@ export default function App() {
     if (status === "finished" && prevStatus.current && prevStatus.current !== "finished") playEffect("victory");
     if (status === "playing" && prevStatus.current && state.game.current_player_id === state.player.id && prevCurrent.current !== state.player.id) playEffect("turn");
     if (prevSpecials.current >= 0 && state.hand.specials.length > prevSpecials.current) playEffect("special");
+    if (prevCurrent.current !== state.game.current_player_id) turnExtended.current = false;
     prevStatus.current = status;
     prevCurrent.current = state.game.current_player_id;
     prevSpecials.current = state.hand.specials.length;
@@ -646,7 +648,7 @@ export default function App() {
                             </select>
                           </label>
                         ))}
-                        <span className="form-hint">Sans choix de ta part avant la fin du vote, les pioches seront distribuées au hasard.</span>
+                        <span className="form-hint">Tu as 10 secondes après l’approbation pour distribuer les pioches, sinon elles seront attribuées au hasard.</span>
                         <div className="vote-actions">
                           <button type="button" className="button button-special" onClick={() => void act({ action: "penalty_targets", targets: penaltyTargets })} disabled={busy || penaltyTargets.length !== penaltyForLetter(game.response.letter) || penaltyTargets.some((targetId) => !targetId)}><ArrowRight size={15} /> Distribuer les pioches</button>
                         </div>
@@ -697,7 +699,13 @@ export default function App() {
                   }}>
                     <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
                     <div className="word-input-row">
-                      <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => setWord(event.target.value)} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
+                      <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => {
+                        setWord(event.target.value);
+                        if (!turnExtended.current && event.target.value.trim().length > 0 && secondsLeft > 0 && secondsLeft <= 5 && state.game.status === "playing" && state.game.current_player_id === state.player.id) {
+                          turnExtended.current = true;
+                          void invoke({ action: "extend_turn", game_id: state.game.id }, false).catch(() => { turnExtended.current = false; });
+                        }
+                      }} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
                       <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
                     </div>
                     {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
