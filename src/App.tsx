@@ -726,7 +726,23 @@ export default function App() {
             <div className="card-kicker"><Sparkles size={15} /> C’EST PARTI</div>
             <label className="field-label" htmlFor="player-name">Ton prénom ou pseudo</label>
             <input id="player-name" className="text-input" value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Camille" maxLength={18} minLength={2} autoComplete="nickname" />
-            <div className="field-label duration-label">Durée d’un tour</div>
+            <div className="field-label duration-label">Rejoindre tes amis</div>
+            <form className="join-form" onSubmit={(event) => void joinRoom(event)}>
+              <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={6} />
+              <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 6}><DoorOpen size={17} /> Rejoindre</button>
+            </form>
+            {rejoinEntries.length > 0 && (
+              <div className="resume-list">
+                <div className="field-label">Reprendre une partie en cours</div>
+                {rejoinEntries.map((entry) => (
+                  <button key={entry.code} type="button" className="button button-outline resume-button" onClick={() => void resumeGame(entry)} disabled={busy}>
+                    <RotateCcw size={15} /> Salle {entry.code}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="or-divider"><span /> ou crée ta salle <span /></div>
+            <div className="field-label">Durée d’un tour</div>
             <div className="duration-options">
               {[15, 20, 30, 45, 60].map((seconds) => (
                 <button key={seconds} type="button" className={`duration-option ${turnSeconds === seconds ? "selected" : ""}`} onClick={() => setTurnSeconds(seconds)}>{seconds}s</button>
@@ -756,21 +772,6 @@ export default function App() {
             <button type="button" className="button button-primary full-button" disabled={busy || name.trim().length < 2 || enabledSpecials.length === 0} onClick={() => void createRoom()}>
               <Plus size={18} /> Créer une partie
             </button>
-            <div className="or-divider"><span /> ou rejoindre tes amis <span /></div>
-            <form className="join-form" onSubmit={(event) => void joinRoom(event)}>
-              <input className="text-input code-input" value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="CODE SALLE" aria-label="Code de la salle" maxLength={6} />
-              <button type="submit" className="button button-outline" disabled={busy || name.trim().length < 2 || roomCode.length !== 6}><DoorOpen size={17} /> Rejoindre</button>
-            </form>
-            {rejoinEntries.length > 0 && (
-              <div className="resume-list">
-                <div className="field-label">Reprendre une partie en cours</div>
-                {rejoinEntries.map((entry) => (
-                  <button key={entry.code} type="button" className="button button-outline resume-button" onClick={() => void resumeGame(entry)} disabled={busy}>
-                    <RotateCcw size={15} /> Salle {entry.code}
-                  </button>
-                ))}
-              </div>
-            )}
             <p className="entry-footnote"><LockKeyhole size={13} /> Pas de compte à créer. Juste tes amis et un bon mot.</p>
           </div>
         </section>
