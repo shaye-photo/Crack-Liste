@@ -24,6 +24,8 @@ const EXTEND_SECONDS = 15 * 60;
 const TARGETING_SECONDS = 10;
 const TURN_EXTENSION_SECONDS = 10;
 const STALE_GAME_TTL_SECONDS = 24 * 60 * 60;
+const MUSIC_PREFS = ["off", "synth", "radio"];
+const RADIO_STATION_IDS = ["fip", "fip-jazz", "fip-groove", "fip-electro", "fip-reggae"];
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -50,6 +52,8 @@ type Game = {
   ends_at: string | null;
   turn_number: number;
   turns_in_theme: number;
+  music_pref: string | null;
+  radio_station: string | null;
   response: ResponseState | null;
   winner_id: string | null;
   created_at: string;
@@ -407,6 +411,17 @@ async function expireIfStale(game: Game): Promise<Game> {
   } catch {
     return game;
   }
+}
+
+async function setRoomMusic(game: Game, player: Player, body: Record<string, unknown>): Promise<Game> {
+  if (player.user_id !== game.host_id) throw new Error("Seul l'hôte choisit la musique de la salle.");
+  const pref = typeof body.music_pref === "string" ? body.music_pref : "";
+  if (!MUSIC_PREFS.includes(pref)) throw new Error("Source musicale inconnue.");
+  const station = typeof body.radio_station === "string" ? body.radio_station : "";
+  if (station && !RADIO_STATION_IDS.includes(station)) throw new Error("Station radio inconnue.");
+  const changes: Partial<Game> = { music_pref: pref };
+  if (station) changes.radio_station = station;
+  return await saveGame(game.id, changes);
 }
 
 async function closeRoom(game: Game, player: Player): Promise<Game> {
@@ -926,6 +941,9 @@ Deno.serve(async (request: Request) => {
           break;
         case "close_room":
           updatedGame = await closeRoom(game, player);
+          break;
+        case "set_music":
+          updatedGame = await setRoomMusic(game, player, body);
           break;
         default:
           throw new Error("Action inconnue.");

@@ -56,6 +56,8 @@ type Game = {
   vote_deadline: string | null;
   ends_at: string | null;
   turn_number: number;
+  music_pref?: string | null;
+  radio_station?: string | null;
   response: GameResponse | null;
   winner_id: string | null;
 };
@@ -525,14 +527,22 @@ export default function App() {
 
   useEffect(() => {
     if (state?.game) return;
-    recognitionRef.current?.stop();
-    recognitionRef.current = null;
-    setListening(false);
+    stopDictation();
   }, [state?.game]);
+
+  function stopDictation() {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    if (recognition) {
+      try { recognition.onresult = null; recognition.onend = null; recognition.onerror = null; } catch { /* ignore */ }
+      try { recognition.stop(); } catch { /* ignore */ }
+    }
+    setListening(false);
+  }
 
   function toggleDictation() {
     if (listening) {
-      recognitionRef.current?.stop();
+      stopDictation();
       return;
     }
     const Ctor = speechRecognitionCtor();
@@ -540,33 +550,56 @@ export default function App() {
       setDictationNote("La dictée n’est pas disponible sur ce navigateur.");
       return;
     }
-    const recognition = new Ctor();
+    let recognition: SpeechRecognitionLike;
+    try {
+      recognition = new Ctor();
+    } catch {
+      setDictationNote("La dictée n’a pas pu démarrer sur cet appareil.");
+      return;
+    }
     recognition.lang = "fr-FR";
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     recognition.continuous = false;
     recognition.onresult = (event) => {
-      let transcript = "";
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        transcript += event.results[index][0].transcript;
+      try {
+        let transcript = "";
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          const alternative = event.results[index]?.[0];
+          if (alternative) transcript += alternative.transcript;
+        }
+        const text = transcript.trim().replace(/[.,!?;:]/g, "").toUpperCase().slice(0, 40);
+        if (text) setWord(text);
+      } catch {
+        setDictationNote("Dictée interrompue. Réessaie.");
       }
-      setWord(transcript.trim().replace(/[.,!?;:]/g, "").toUpperCase().slice(0, 40));
     };
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       setListening(false);
     };
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       setListening(false);
-      if (event.error !== "aborted" && event.error !== "no-speech") {
-        setDictationNote(event.error === "not-allowed" ? "Accès micro refusé pour la dictée." : `Dictée interrompue (${event.error}). Réessaie.`);
-      }
+      if (event.error === "aborted" || event.error === "no-speech") return;
+      setDictationNote(event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? "Accès micro refusé pour la dictée."
+        : event.error === "audio-capture"
+          ? "Micro indisponible pour la dictée."
+          : `Dictée interrompue (${event.error}). Réessaie.`);
     };
     recognitionRef.current = recognition;
     setDictationNote("");
     setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+      setDictationNote("La dictée n’a pas pu démarrer. Réessaie.");
+    }
   }
 
   async function resumeGame(entry: RejoinEntry) {
@@ -596,6 +629,35 @@ export default function App() {
   const players = state?.players ?? [];
   const activePlayer = players.find((player) => player.id === game?.current_player_id);
   const isMyTurn = Boolean(me && game?.current_player_id === me.id);
+  const isHost = Boolean(me && game?.host_id === me.user_id);
+
+  useEffect(() => {
+    if (!isMyTurn || game?.status !== "playing") stopDictation();
+  }, [isMyTurn, game?.status, game?.current_player_id]);
+
+  const syncRoomMusic = useCallback((source: MusicSource, station: RadioStationId) => {
+    if (!supabase || !state?.game.id || !isHost) return;
+    void supabase.functions.invoke("game-action", {
+      body: { action: "set_music", game_id: state.game.id, music_pref: source, radio_station: station },
+    }).catch(() => undefined);
+  }, [isHost, state?.game.id]);
+
+  const appliedRoomMusic = useRef("");
+  useEffect(() => {
+    if (!game || isHost) return;
+    const pref = game.music_pref;
+    if (pref !== "synth" && pref !== "radio") return;
+    const station = RADIO_STATIONS.some((entry) => entry.id === game.radio_station) ? game.radio_station as RadioStationId : "fip";
+    const signature = `${pref}:${station}`;
+    if (appliedRoomMusic.current === signature) return;
+    appliedRoomMusic.current = signature;
+    setMusicSourceState(pref);
+    setMusicSource(pref);
+    if (pref === "radio") {
+      setRadioStationState(station);
+      setRadioStation(station);
+    }
+  }, [game, isHost]);
   useEffect(() => {
     if (!isMyTurn || game?.status !== "playing") return;
     if (window.matchMedia("(min-width: 721px)").matches) return;
@@ -732,6 +794,7 @@ export default function App() {
           const next = order[(order.indexOf(musicSource) + 1) % order.length];
           setMusicSourceState(next);
           setMusicSource(next);
+          syncRoomMusic(next, radioStation);
         }} title={musicSource === "off" ? "Musique coupée — cliquer pour la musique d'ambiance" : musicSource === "synth" ? "Musique : ambiance synthétisée — cliquer pour la radio" : "Musique : radio en direct — cliquer pour couper"} aria-label="Musique">{musicSource === "off" ? <VolumeX size={17} /> : musicSource === "synth" ? <Music size={17} /> : <Radio size={17} />}</button>
         <button className={`icon-button media-toggle ${mediaOn ? "media-on" : ""}`} onClick={() => setMediaOn((value) => !value)} title={mediaOn ? "Couper ton micro et les effets sonores partagés" : "Activer le micro et partager les effets sonores du jeu"} aria-label="Salle audio">{mediaOn ? <Mic size={17} /> : <MicOff size={17} />}</button>
         <button className="icon-button" onClick={() => setTransferOpen(true)} title="Reprendre la partie sur un autre appareil" aria-label="Transférer la partie"><QrCode size={17} /></button>
@@ -783,6 +846,7 @@ export default function App() {
                   const id = event.target.value as RadioStationId;
                   setRadioStationState(id);
                   setRadioStation(id);
+                  syncRoomMusic("radio", id);
                 }} aria-label="Station radio">
                   {RADIO_STATIONS.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
                 </select>
@@ -928,79 +992,100 @@ export default function App() {
 
               {game.status === "playing" && isMyTurn && (
                 <div className="action-panel" ref={actionPanelRef}>
-                  <div className="action-heading"><span>TA MAIN</span><span>{state.hand.letters.length} LETTRE(S)</span></div>
+                  <div className="action-heading"><span>TA MAIN</span><span>{state.hand.letters.length + state.hand.specials.length} CARTE(S)</span></div>
                   <div className="letter-hand">
                     {state.hand.letters.map((letter, index) => (
-                      <button key={`${letter}-${index}`} className={`letter-card ${selectedLetter === letter ? "letter-selected" : ""}`} onClick={() => chooseLetter(selectedLetter === letter ? undefined : letter)} aria-pressed={selectedLetter === letter}>
+                      <button key={`${letter}-${index}`} className={`letter-card ${selectedLetter === letter ? "letter-selected" : ""}`} onClick={() => { setSelectedCard(""); chooseLetter(selectedLetter === letter ? undefined : letter); }} aria-pressed={selectedLetter === letter}>
                         {letter}{penaltyForLetter(letter) > 0 && <small className="letter-penalty-badge">+{penaltyForLetter(letter)}</small>}
                       </button>
                     ))}
                     {state.hand.specials.includes("joker") && (
-                      <button className={`letter-card joker-card ${selectedLetter === null ? "letter-selected" : ""}`} onClick={() => chooseLetter(selectedLetter === null ? undefined : null)} aria-pressed={selectedLetter === null} title="Jouer avec un joker"><Sparkles size={18} /><small>JOKER</small></button>
+                      <button className={`letter-card joker-card ${selectedLetter === null ? "letter-selected" : ""}`} onClick={() => { setSelectedCard(""); chooseLetter(selectedLetter === null ? undefined : null); }} aria-pressed={selectedLetter === null} title="Jouer avec un joker"><Sparkles size={18} /><small>JOKER</small></button>
                     )}
+                    {state.hand.specials.map((card, index) => {
+                      const Icon = SPECIAL_ICONS[card];
+                      const withWord = card === "double_discard" && state.hand.letters.length > 0;
+                      return (
+                        <button key={`${card}-${index}`} className={`letter-card special-tile ${selectedCard === card ? "special-selected" : ""}`} onClick={() => { chooseLetter(undefined); setExtraDiscard(""); setSelectedCard(selectedCard === card ? "" : card); }} disabled={withWord} title={withWord ? "Joue cette carte avec ta réponse" : SPECIAL_LABELS[card]}>
+                          <Icon size={16} /><small>{SPECIAL_LABELS[card].toUpperCase()}</small>
+                        </button>
+                      );
+                    })}
                   </div>
-                  {state.hand.letters.length === 0 && (
+                  {selectedLetter === undefined && !selectedCard && (
+                    <p className="small-note">Choisis une lettre pour écrire un mot, ou une carte spéciale pour la jouer tout de suite.</p>
+                  )}
+                  {state.hand.letters.length === 0 && selectedLetter === undefined && !selectedCard && (
                     <p className="small-note">Plus de lettres ! Utilise ton joker si tu l’as, sinon passe ton tour pour piocher.</p>
                   )}
-                  <form className="word-form" onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!word.trim()) return;
-                    void act({
-                      action: "play_word",
-                      word,
-                      letter: selectedLetter ?? null,
-                      extra_discard: extraDiscard || null,
-                    });
-                  }}>
-                    <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
-                    <div className="word-input-row">
-                      <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => {
-                        setWord(event.target.value);
-                        if (!turnExtended.current && event.target.value.trim().length > 0 && secondsLeft > 0 && secondsLeft <= 5 && state.game.status === "playing" && state.game.current_player_id === state.player.id) {
-                          turnExtended.current = true;
-                          void invoke({ action: "extend_turn", game_id: state.game.id }, false).catch(() => { turnExtended.current = false; });
-                        }
-                      }} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : selectedLetter ? `Un mot en ${selectedLetter}…` : "Choisis une lettre puis trouve un mot…"} maxLength={40} disabled={selectedLetter === undefined} />
-                      {dictationSupported && (
-                        <button type="button" className={`icon-button dictation-button ${listening ? "listening" : ""}`} onClick={toggleDictation} disabled={busy || selectedLetter === undefined} title="Dicter ta réponse" aria-label="Dicter ta réponse"><Mic size={17} /></button>
+                  {selectedLetter !== undefined && (
+                    <form className="word-form" onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!word.trim()) return;
+                      stopDictation();
+                      void act({
+                        action: "play_word",
+                        word,
+                        letter: selectedLetter ?? null,
+                        extra_discard: extraDiscard || null,
+                      });
+                    }}>
+                      <label className="field-label" htmlFor="word-answer">Ta réponse au thème</label>
+                      <div className="word-input-row">
+                        <input id="word-answer" className="text-input word-input" value={word} onChange={(event) => {
+                          setWord(event.target.value);
+                          if (!turnExtended.current && event.target.value.trim().length > 0 && secondsLeft > 0 && secondsLeft <= 5 && state.game.status === "playing" && state.game.current_player_id === state.player.id) {
+                            turnExtended.current = true;
+                            void invoke({ action: "extend_turn", game_id: state.game.id }, false).catch(() => { turnExtended.current = false; });
+                          }
+                        }} placeholder={selectedLetter === null ? "N’importe quelle lettre avec un joker…" : `Un mot en ${selectedLetter}…`} maxLength={40} />
+                        {dictationSupported && (
+                          <button type="button" className={`icon-button dictation-button ${listening ? "listening" : ""}`} onClick={toggleDictation} disabled={busy} title="Dicter ta réponse" aria-label="Dicter ta réponse"><Mic size={17} /></button>
+                        )}
+                        <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
+                      </div>
+                      {dictationNote && <span className="form-hint">{dictationNote}</span>}
+                      {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
+                      {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
+                        <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
                       )}
-                      <button type="submit" className="button button-primary word-submit" disabled={busy || !word.trim() || selectedLetter === undefined || (selectedLetter === null && !state.hand.specials.includes("joker"))}><Send size={17} /> Jouer</button>
+                    </form>
+                  )}
+                  {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
+                    <div className="special-play-row">
+                      {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
+                      {specialNeedsTarget(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Adversaire ciblé par la carte"><option value="">Choisir un adversaire</option>{opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
+                      {specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, target_id: targetId })} disabled={busy || me?.special_blocked || !targetId}>{SPECIAL_LABELS[selectedCard]} <ArrowRight size={15} /></button>}
+                      {!specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter)))}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>}
                     </div>
-                    {dictationNote && <span className="form-hint">{dictationNote}</span>}
-                    {selectedLetter === null && <span className="form-hint">Ton joker sera défaussé si la réponse est approuvée.</span>}
-                    {state.hand.specials.includes("double_discard") && extraDiscardOptions.length > 0 && (
-                      <label className="extra-discard-field">Défausse supplémentaire <select value={extraDiscard} onChange={(event) => setExtraDiscard(event.target.value)}><option value="">Aucune</option>{extraDiscardOptions.map((letter, index) => <option key={`${letter}-extra-${index}`} value={letter}>{letter}</option>)}</select></label>
-                    )}
-                  </form>
+                  )}
                   <div className="turn-pass-action">
                     <button type="button" className="button button-pass" onClick={() => void act({ action: "pass_turn" })} disabled={busy}>
                       <SkipForward size={16} /> Passer
                     </button>
                     <span>Tu pioches une lettre. La carte spéciale « Passe » reste sans pénalité.</span>
                   </div>
-                  {state.hand.specials.length > 0 && (
-                    <div className="special-section">
-                      <div className="action-heading"><span>TES CARTES SPÉCIALES</span><span>{state.hand.specials.length} CARTE(S)</span></div>
-                      <div className="special-hand">
-                        {state.hand.specials.map((card, index) => {
-                          const Icon = SPECIAL_ICONS[card];
-                          return <button key={`${card}-${index}`} className={`special-card ${selectedCard === card ? "special-selected" : ""}`} onClick={() => setSelectedCard(selectedCard === card ? "" : card)} disabled={card === "double_discard" && state.hand.letters.length > 0} title={card === "double_discard" && state.hand.letters.length > 0 ? "Joue cette carte avec ta réponse" : SPECIAL_LABELS[card]}><Icon size={16} /><span>{SPECIAL_LABELS[card]}</span></button>;
-                        })}
-                      </div>
-                      {selectedCard && (selectedCard !== "double_discard" || state.hand.letters.length === 0) && (
-                        <div className="special-play-row">
-                          {selectedCard === "exchange" && state.hand.letters.length > 0 && <select value={exchangeLetter} onChange={(event) => setExchangeLetter(event.target.value)} aria-label="Lettre à échanger"><option value="">Choisir une lettre</option>{state.hand.letters.map((letter, index) => <option key={`${letter}-exchange-${index}`} value={letter}>{letter}</option>)}</select>}
-                          {specialNeedsTarget(selectedCard) && <select value={targetId} onChange={(event) => setTargetId(event.target.value)} aria-label="Adversaire ciblé par la carte"><option value="">Choisir un adversaire</option>{opponentPlayers.map((player) => <option key={player.id} value={player.id}>{player.display_name}</option>)}</select>}
-                          {specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, target_id: targetId })} disabled={busy || me?.special_blocked || !targetId}>{SPECIAL_LABELS[selectedCard]} <ArrowRight size={15} /></button>}
-                          {!specialNeedsTarget(selectedCard) && <button className="button button-special" onClick={() => void act({ action: "play_special", card: selectedCard, mode: selectedCard === "joker" ? "avoid_penalty" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "empty_hand" : undefined, letter: exchangeLetter })} disabled={busy || me?.special_blocked || (selectedCard === "exchange" && state.hand.letters.length > 0 && (!exchangeLetter || !state.hand.letters.includes(exchangeLetter)))}>{selectedCard === "joker" ? "Utiliser pour passer sans pénalité" : (selectedCard === "exchange" && state.hand.letters.length === 0) ? "Défausser sans effet" : "Jouer la carte"} <ArrowRight size={15} /></button>}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               )}
               {game.status === "playing" && !isMyTurn && (
-                <div className="spectator-card"><EyeOff size={17} /><span>Ta main est gardée secrète. Prépare ton mot, le prochain tour arrive !</span></div>
+                <div className="action-panel spectator-panel">
+                  <div className="action-heading"><span>TA MAIN PENDANT LE TOUR DE {activePlayer?.display_name.toUpperCase() ?? "L’AUTRE JOUEUR"}</span><span>{state.hand.letters.length + state.hand.specials.length} CARTE(S)</span></div>
+                  <div className="letter-hand hand-readonly">
+                    {state.hand.letters.map((letter, index) => (
+                      <span key={`spectator-${letter}-${index}`} className="letter-card">
+                        {letter}{penaltyForLetter(letter) > 0 && <small className="letter-penalty-badge">+{penaltyForLetter(letter)}</small>}
+                      </span>
+                    ))}
+                    {state.hand.specials.map((card, index) => {
+                      const Icon = SPECIAL_ICONS[card];
+                      return <span key={`spectator-${card}-${index}`} className="letter-card special-tile"><Icon size={16} /><small>{SPECIAL_LABELS[card].toUpperCase()}</small></span>;
+                    })}
+                    {state.hand.letters.length === 0 && state.hand.specials.length === 0 && (
+                      <span className="small-note">Ta main est vide — tu vas piocher.</span>
+                    )}
+                  </div>
+                  <div className="spectator-card"><EyeOff size={17} /><span>Ta main reste secrète pour les autres. Prépare ton mot, le prochain tour arrive !</span></div>
+                </div>
               )}
             </div>
           )}
